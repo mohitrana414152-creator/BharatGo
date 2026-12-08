@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, active roles, and location preferences isolated per UID.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "description": "Firebase Auth UID of the profile owner." },
+        "displayName": { "type": "string", "description": "User display or business name." },
+        "activeRoleIdsCsv": { "type": "string", "description": "Comma-separated enabled marketplace roles." },
+        "preferredCity": { "type": "string" },
+        "preferredState": { "type": "string" },
+        "preferredPinCode": { "type": "string" },
+        "addressLine": { "type": "string" },
+        "kycReferenceNote": { "type": "string" },
+        "bankAccountMasked": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "ownerUid",
+        "displayName",
+        "activeRoleIdsCsv",
+        "preferredCity",
+        "preferredState",
+        "preferredPinCode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketplaceListing": {
+      "title": "MarketplaceListing",
+      "description": "Public marketplace listing for rental homes, hotels, restaurants, drivers, nurses, services, vehicles, machinery, and goods. No PII/phone stored.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "ownerRole": { "type": "string" },
+        "moduleId": { "type": "string" },
+        "subcategory": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "priceInr": { "type": "number" },
+        "billingUnit": { "type": "string" },
+        "depositInr": { "type": "number" },
+        "transportFeeInr": { "type": "number" },
+        "stockQty": { "type": "integer" },
+        "cityOrVillage": { "type": "string" },
+        "district": { "type": "string" },
+        "stateOrUt": { "type": "string" },
+        "pinCode": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "serviceRadiusKm": { "type": "integer" },
+        "codEligible": { "type": "boolean" },
+        "bookingMode": { "type": "string" },
+        "workingHours": { "type": "string" },
+        "experienceYears": { "type": "integer" },
+        "amenitiesCsv": { "type": "string" },
+        "verificationStatus": { "type": "string" },
+        "active": { "type": "boolean" },
+        "devSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "ownerName",
+        "ownerRole",
+        "moduleId",
+        "subcategory",
+        "title",
+        "description",
+        "priceInr",
+        "billingUnit",
+        "cityOrVillage",
+        "district",
+        "stateOrUt",
+        "pinCode",
+        "latitude",
+        "longitude",
+        "active",
+        "devSample",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MarketplaceBooking": {
+      "title": "MarketplaceBooking",
+      "description": "Booking or order connecting a customer UID with a listing owner UID for homes, hotels, restaurant tables, drivers, services, or goods.",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "listingId": { "type": "string" },
+        "moduleId": { "type": "string" },
+        "listingTitle": { "type": "string" },
+        "subcategory": { "type": "string" },
+        "customerName": { "type": "string" },
+        "providerName": { "type": "string" },
+        "startDateEpochDay": { "type": "integer" },
+        "endDateEpochDay": { "type": "integer" },
+        "startHour": { "type": "integer" },
+        "durationHours": { "type": "integer" },
+        "durationLabel": { "type": "string" },
+        "quantity": { "type": "integer" },
+        "totalPayable": { "type": "number" },
+        "paymentMethod": { "type": "string" },
+        "paymentStatus": { "type": "string" },
+        "bookingStatus": { "type": "string", "enum": ["REQUESTED", "ACCEPTED", "COMPLETED", "CANCELLED", "REJECTED"] },
+        "deliveryOtp": { "type": "string" },
+        "otpVerified": { "type": "boolean" },
+        "pickupAddress": { "type": "string" },
+        "dropAddress": { "type": "string" },
+        "deliveryNotes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "customerUid",
+        "ownerUid",
+        "listingId",
+        "moduleId",
+        "listingTitle",
+        "subcategory",
+        "customerName",
+        "providerName",
+        "startDateEpochDay",
+        "endDateEpochDay",
+        "startHour",
+        "durationHours",
+        "durationLabel",
+        "quantity",
+        "totalPayable",
+        "paymentMethod",
+        "paymentStatus",
+        "bookingStatus",
+        "deliveryOtp",
+        "otpVerified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WishlistEntry": {
+      "title": "WishlistEntry",
+      "description": "User-scoped wishlist bookmark.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "title": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "title", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-isolated user profile document."
+    },
+    "/users/{userId}/wishlist/{itemId}": {
+      "schema": { "$ref": "#/entities/WishlistEntry" },
+      "description": "User-scoped wishlist subcollection."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/MarketplaceListing" },
+      "description": "Shared active marketplace listings (houses, hotels, restaurants, drivers, services, vehicles, goods) readable by signed-in users and mutable only by ownerUid."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/MarketplaceBooking" },
+      "description": "Tenant-isolated bookings shared strictly between customerUid and ownerUid."
+    }
+  }
+}

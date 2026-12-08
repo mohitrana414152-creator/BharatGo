@@ -1,0 +1,231 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net default-deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.ownerUid is string &&
+             data.ownerUid == request.auth.uid &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             data.activeRoleIdsCsv is string && data.activeRoleIdsCsv.size() >= 1 && data.activeRoleIdsCsv.size() <= 200 &&
+             data.preferredCity is string && data.preferredCity.size() >= 1 && data.preferredCity.size() <= 80 &&
+             data.preferredState is string && data.preferredState.size() >= 1 && data.preferredState.size() <= 80 &&
+             data.preferredPinCode is string && data.preferredPinCode.size() >= 3 && data.preferredPinCode.size() <= 12 &&
+             (!('addressLine' in data) || (data.addressLine is string && data.addressLine.size() <= 240)) &&
+             (!('kycReferenceNote' in data) || (data.kycReferenceNote is string && data.kycReferenceNote.size() <= 160)) &&
+             (!('bankAccountMasked' in data) || (data.bankAccountMasked is string && data.bankAccountMasked.size() <= 120)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidListing(data) {
+      return data.ownerUid is string && data.ownerUid == request.auth.uid &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80 &&
+             data.ownerRole is string && data.ownerRole.size() >= 1 && data.ownerRole.size() <= 60 &&
+             data.moduleId is string && data.moduleId.size() >= 2 && data.moduleId.size() <= 40 &&
+             data.subcategory is string && data.subcategory.size() >= 2 && data.subcategory.size() <= 80 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 160 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 1000 &&
+             data.priceInr is number && data.priceInr > 0 && data.priceInr <= 10000000 &&
+             data.billingUnit is string && data.billingUnit.size() >= 1 && data.billingUnit.size() <= 40 &&
+             data.cityOrVillage is string && data.cityOrVillage.size() >= 1 && data.cityOrVillage.size() <= 80 &&
+             data.district is string && data.district.size() >= 1 && data.district.size() <= 80 &&
+             data.stateOrUt is string && data.stateOrUt.size() >= 1 && data.stateOrUt.size() <= 80 &&
+             data.pinCode is string && data.pinCode.size() >= 3 && data.pinCode.size() <= 12 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.active is bool &&
+             data.devSample is bool &&
+             (!('depositInr' in data) || (data.depositInr is number && data.depositInr >= 0)) &&
+             (!('transportFeeInr' in data) || (data.transportFeeInr is number && data.transportFeeInr >= 0)) &&
+             (!('stockQty' in data) || (data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 100000)) &&
+             (!('serviceRadiusKm' in data) || (data.serviceRadiusKm is int && data.serviceRadiusKm >= 1 && data.serviceRadiusKm <= 5000)) &&
+             (!('codEligible' in data) || data.codEligible is bool) &&
+             (!('bookingMode' in data) || (data.bookingMode is string && data.bookingMode.size() <= 40)) &&
+             (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 80)) &&
+             (!('experienceYears' in data) || (data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 80)) &&
+             (!('amenitiesCsv' in data) || (data.amenitiesCsv is string && data.amenitiesCsv.size() <= 300)) &&
+             (!('verificationStatus' in data) || (data.verificationStatus is string && data.verificationStatus.size() <= 40)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBooking(data) {
+      return data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             isValidId(data.listingId) &&
+             data.moduleId is string && data.moduleId.size() >= 2 && data.moduleId.size() <= 40 &&
+             data.listingTitle is string && data.listingTitle.size() >= 2 && data.listingTitle.size() <= 160 &&
+             data.subcategory is string && data.subcategory.size() >= 2 && data.subcategory.size() <= 80 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 80 &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 80 &&
+             data.startDateEpochDay is int && data.startDateEpochDay >= 19000 &&
+             data.endDateEpochDay is int && data.endDateEpochDay >= data.startDateEpochDay &&
+             data.startHour is int && data.startHour >= 0 && data.startHour <= 23 &&
+             data.durationHours is int && data.durationHours >= 1 && data.durationHours <= 720 &&
+             data.durationLabel is string && data.durationLabel.size() >= 1 && data.durationLabel.size() <= 60 &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 1000 &&
+             data.totalPayable is number && data.totalPayable >= 0 &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&
+             data.paymentStatus is string && data.paymentStatus.size() >= 2 && data.paymentStatus.size() <= 50 &&
+             data.bookingStatus in ['REQUESTED', 'ACCEPTED', 'COMPLETED', 'CANCELLED', 'REJECTED'] &&
+             data.deliveryOtp is string && data.deliveryOtp.size() == 4 &&
+             data.otpVerified is bool &&
+             (!('pickupAddress' in data) || (data.pickupAddress is string && data.pickupAddress.size() <= 240)) &&
+             (!('dropAddress' in data) || (data.dropAddress is string && data.dropAddress.size() <= 240)) &&
+             (!('deliveryNotes' in data) || (data.deliveryNotes is string && data.deliveryNotes.size() <= 500)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 1. Strictly owner-isolated user profiles (PII isolation)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['ownerUid', 'displayName', 'activeRoleIdsCsv', 'preferredCity', 'preferredState', 'preferredPinCode', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerUid', 'displayName', 'activeRoleIdsCsv', 'preferredCity', 'preferredState', 'preferredPinCode', 'addressLine', 'kycReferenceNote', 'bankAccountMasked', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeRoleIdsCsv', 'preferredCity', 'preferredState', 'preferredPinCode', 'addressLine', 'kycReferenceNote', 'bankAccountMasked', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+
+      // User-scoped wishlist subcollection
+      match /wishlist/{itemId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(itemId) && request.auth.uid == userId;
+        allow list: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+        allow create: if isSignedIn() &&
+                         isValidId(userId) &&
+                         isValidId(itemId) &&
+                         request.auth.uid == userId &&
+                         incoming().keys().hasAll(['listingId', 'title', 'createdAt']) &&
+                         incoming().keys().hasOnly(['listingId', 'title', 'createdAt']) &&
+                         isValidId(incoming().listingId) &&
+                         incoming().title is string && incoming().title.size() >= 1 && incoming().title.size() <= 160 &&
+                         isValidTimestamp(incoming().createdAt);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(itemId) && request.auth.uid == userId;
+      }
+    }
+
+    // 2. Public marketplace listings (homes, hotels, restaurants, drivers, services) - no PII stored
+    match /listings/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId) && (existing().active == true || existing().ownerUid == request.auth.uid);
+      allow list: if isSignedIn() && (existing().active == true || existing().ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       incoming().keys().hasAll([
+                         'ownerUid', 'ownerName', 'ownerRole', 'moduleId', 'subcategory', 'title',
+                         'description', 'priceInr', 'billingUnit', 'cityOrVillage', 'district',
+                         'stateOrUt', 'pinCode', 'latitude', 'longitude', 'active', 'devSample',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'ownerUid', 'ownerName', 'ownerRole', 'moduleId', 'subcategory', 'title',
+                         'description', 'priceInr', 'billingUnit', 'depositInr', 'transportFeeInr',
+                         'stockQty', 'cityOrVillage', 'district', 'stateOrUt', 'pinCode',
+                         'latitude', 'longitude', 'serviceRadiusKm', 'codEligible', 'bookingMode',
+                         'workingHours', 'experienceYears', 'amenitiesCsv', 'verificationStatus',
+                         'active', 'devSample', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidListing(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(listingId) &&
+                       existing().ownerUid == request.auth.uid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidListing(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'description', 'priceInr', 'billingUnit', 'stockQty',
+                         'active', 'amenitiesCsv', 'workingHours', 'latitude', 'longitude',
+                         'cityOrVillage', 'district', 'stateOrUt', 'pinCode', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(listingId) && existing().ownerUid == request.auth.uid;
+    }
+
+    // 3. Bookings shared strictly between customerUid & listing ownerUid
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId) && (existing().customerUid == request.auth.uid || existing().ownerUid == request.auth.uid);
+      allow list: if isSignedIn() && (existing().customerUid == request.auth.uid || existing().ownerUid == request.auth.uid);
+
+      allow create: if isSignedIn() &&
+                       isValidId(bookingId) &&
+                       incoming().customerUid == request.auth.uid &&
+                       incoming().bookingStatus in ['REQUESTED', 'ACCEPTED'] &&
+                       incoming().otpVerified == false &&
+                       incoming().keys().hasAll([
+                         'customerUid', 'ownerUid', 'listingId', 'moduleId', 'listingTitle',
+                         'subcategory', 'customerName', 'providerName', 'startDateEpochDay',
+                         'endDateEpochDay', 'startHour', 'durationHours', 'durationLabel',
+                         'quantity', 'totalPayable', 'paymentMethod', 'paymentStatus',
+                         'bookingStatus', 'deliveryOtp', 'otpVerified', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'customerUid', 'ownerUid', 'listingId', 'moduleId', 'listingTitle',
+                         'subcategory', 'customerName', 'providerName', 'startDateEpochDay',
+                         'endDateEpochDay', 'startHour', 'durationHours', 'durationLabel',
+                         'quantity', 'totalPayable', 'paymentMethod', 'paymentStatus',
+                         'bookingStatus', 'deliveryOtp', 'otpVerified', 'pickupAddress',
+                         'dropAddress', 'deliveryNotes', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidBooking(incoming()) &&
+                       exists(/databases/$(database)/documents/listings/$(incoming().listingId));
+
+      allow update: if isSignedIn() &&
+                       isValidId(bookingId) &&
+                       !(existing().bookingStatus in ['COMPLETED', 'CANCELLED', 'REJECTED']) &&
+                       incoming().customerUid == existing().customerUid &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().listingId == existing().listingId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidBooking(incoming()) && (
+                         // Provider updates booking workflow / OTP completion / payout status
+                         (existing().ownerUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'paymentStatus', 'otpVerified', 'deliveryNotes', 'updatedAt'])) ||
+                         // Customer cancels own booking prior to terminal status
+                         (existing().customerUid == request.auth.uid &&
+                          incoming().bookingStatus == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['bookingStatus', 'updatedAt']))
+                       );
+
+      allow delete: if false;
+    }
+  }
+}

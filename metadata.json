@@ -1,0 +1,6 @@
+{
+  "name": "BharatGo",
+  "description": "BharatGo - India's live real-map super-app for booking real restaurants, hotels, rental homes, drivers, nurses, local services & goods.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
