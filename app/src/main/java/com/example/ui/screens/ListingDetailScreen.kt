@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -39,9 +40,11 @@ import com.example.data.local.ListingEntity
 import com.example.data.local.ReviewEntity
 import com.example.data.repository.PricingBreakdown
 import com.example.ui.components.CategoryArtworkHeader
+import com.example.ui.components.formatTravelEta
+import com.example.ui.components.launchExternalMapDirections
 import com.example.ui.components.moduleIcon
-import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.AmberWarningContainer
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.EmeraldSuccessContainer
 import com.example.ui.viewmodel.MarketplaceUiState
 import kotlin.math.roundToInt
 
@@ -51,7 +54,7 @@ fun ListingDetailScreen(
     listingId: Long,
     autoOpenCheckout: Boolean = false,
     state: MarketplaceUiState,
-    calculatePricing: suspend (ListingEntity, Int, String) -> PricingBreakdown,
+    calculatePricing: suspend (ListingEntity, Int, String, Double?) -> PricingBreakdown,
     onBack: () -> Unit,
     onAddToCart: (Long) -> Unit,
     onPlaceBooking: (
@@ -70,6 +73,7 @@ fun ListingDetailScreen(
         weightKg: Double,
         notes: String,
         coupon: String,
+        proposedRateInr: Double,
         onDone: (BookingOrderEntity) -> Unit
     ) -> Unit,
     onOpenChat: (Long, String) -> Unit,
@@ -77,6 +81,7 @@ fun ListingDetailScreen(
     onFileDispute: (Long, String, String, String) -> Unit,
     onBlockOwner: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val strings = LocalizationProvider.getStrings(state.settings.language)
     val isHindi = strings.isHindi
     val listing = state.allListings.firstOrNull { it.id == listingId }
@@ -219,33 +224,57 @@ fun ListingDetailScreen(
                             onClick = {},
                             label = { Text(if (isHindi) "${distanceKm.roundToInt()} किमी दूर" else "${distanceKm.roundToInt()} km away") }
                         )
-                        if (listing.isDevSample) {
-                            Surface(color = AmberWarningContainer, shape = RoundedCornerShape(8.dp)) {
-                                Text(
-                                    if (isHindi) "डेमो प्रीव्यू" else "DEV SAMPLE",
-                                    color = AmberWarning,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(8.dp, 4.dp)
-                                )
-                            }
+                        Surface(
+                            color = if (listing.rateNegotiable) EmeraldSuccessContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (listing.rateNegotiable) {
+                                    if (isHindi) "रेट प्रस्ताव संभव" else "NEGOTIABLE"
+                                } else {
+                                    if (isHindi) "मालिक तय रेट" else "OWNER RATE"
+                                },
+                                color = if (listing.rateNegotiable) EmeraldSuccess else MaterialTheme.colorScheme.onSecondaryContainer,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
                         }
                     }
                     Text(listing.title, style = MaterialTheme.typography.headlineMedium)
                     Text(
-                        text = "${listing.cityOrVillage}, ${listing.district}, ${listing.stateOrUt} - ${listing.pinCode}",
+                        text = "${listing.cityOrVillage}, ${listing.district}, ${listing.stateOrUt} - ${listing.pinCode} • ${formatTravelEta(distanceKm, isHindi)}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    FilledTonalButton(
+                        onClick = { launchExternalMapDirections(context, listing.latitude, listing.longitude, listing.title) },
+                        modifier = Modifier.fillMaxWidth().testTag("detail_directions_btn")
+                    ) {
+                        Icon(Icons.Filled.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (isHindi) "मैप पर रास्ता व दूरी खोलें (Directions)" else "Open Map Directions & Route")
+                    }
                 }
             }
 
             item {
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (isHindi) "विवरण और नियम" else "Description & Terms", style = MaterialTheme.typography.titleMedium)
+                        Text(if (isHindi) "मालिक दर, विवरण और नियम" else "Owner Rate, Description & Terms", style = MaterialTheme.typography.titleMedium)
                         Text(listing.description, style = MaterialTheme.typography.bodyMedium)
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                        DetailSpecRow(
+                            if (isHindi) "रेट नीति" else "Rate Policy",
+                            if (listing.rateNegotiable) (if (isHindi) "ग्राहक प्रस्ताव / मोलभाव संभव" else "Negotiable / Custom Offer Allowed")
+                            else (if (isHindi) "मालिक द्वारा निश्चित दर" else "Fixed Owner Rate")
+                        )
+                        if (listing.minChargeInr > 0) {
+                            DetailSpecRow(if (isHindi) "न्यूनतम स्वीकार्य दर" else "Minimum Charge", "₹${listing.minChargeInr.roundToInt()}")
+                        }
+                        if (listing.customRateNote.isNotBlank()) {
+                            DetailSpecRow(if (isHindi) "मालिक दर नोट" else "Owner Rate Note", listing.customRateNote)
+                        }
                         DetailSpecRow(if (isHindi) "प्रदाता / विक्रेता" else "Provider / Seller", "${listing.ownerName} (${listing.ownerRole})")
                         DetailSpecRow(if (isHindi) "सत्यापन स्थिति" else "Verification Status", listing.verificationStatus)
                         DetailSpecRow(if (isHindi) "बुकिंग मोड" else "Booking Mode", listing.bookingMode.replace("_", " "))
@@ -305,10 +334,10 @@ fun ListingDetailScreen(
             defaultMaskedMobile = state.settings.maskedMobile,
             defaultAddress = state.userProfile.addressLine.ifBlank { state.settings.selectedLocation.fullHierarchy() },
             calculatePricing = calculatePricing,
-            onConfirmBooking = { cust, mobileDigits, sDay, eDay, sHr, durHrs, durLabel, qty, payMethod, pickup, drop, wt, notes, coupon ->
+            onConfirmBooking = { cust, mobileDigits, sDay, eDay, sHr, durHrs, durLabel, qty, payMethod, pickup, drop, wt, notes, coupon, proposedRate ->
                 onPlaceBooking(
                     listing, cust, mobileDigits, sDay, eDay, sHr, durHrs, durLabel, qty, payMethod,
-                    pickup, drop, wt, notes, coupon
+                    pickup, drop, wt, notes, coupon, proposedRate
                 ) {
                     showCheckoutSheet = false
                 }
@@ -420,7 +449,7 @@ fun BookingCheckoutBottomSheet(
     defaultCustomerName: String,
     defaultMaskedMobile: String = "",
     defaultAddress: String,
-    calculatePricing: suspend (ListingEntity, Int, String) -> PricingBreakdown,
+    calculatePricing: suspend (ListingEntity, Int, String, Double?) -> PricingBreakdown,
     onConfirmBooking: (
         customerName: String,
         customerMobileDigits: String,
@@ -435,7 +464,8 @@ fun BookingCheckoutBottomSheet(
         drop: String,
         weightKg: Double,
         notes: String,
-        coupon: String
+        coupon: String,
+        proposedRateInr: Double
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -456,13 +486,22 @@ fun BookingCheckoutBottomSheet(
     var couponCode by remember { mutableStateOf("") }
     var upiUtrRef by remember { mutableStateOf("") }
     var showOptionalFields by remember { mutableStateOf(false) }
+    var useCustomOfferRate by remember { mutableStateOf(false) }
+    var customRateText by remember(listing.id, listing.priceInr) {
+        mutableStateOf(listing.priceInr.roundToInt().toString())
+    }
     var selectedPayment by remember {
         mutableStateOf(if (listing.codEligible) "COD" else "UPI_QR")
     }
 
     val units = if (module == MarketplaceModule.BUY_SELL) quantity else durationHours
-    val pricing by produceState<PricingBreakdown?>(initialValue = null, units, couponCode) {
-        value = calculatePricing(listing, units, couponCode)
+    val customRateArg = if (useCustomOfferRate && listing.rateNegotiable) {
+        val raw = customRateText.toDoubleOrNull()?.coerceAtLeast(1.0)
+        if (raw != null && listing.minChargeInr > 0.0) raw.coerceAtLeast(listing.minChargeInr) else raw
+    } else null
+
+    val pricing by produceState<PricingBreakdown?>(initialValue = null, units, couponCode, customRateArg) {
+        value = calculatePricing(listing, units, couponCode, customRateArg)
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
@@ -663,8 +702,86 @@ fun BookingCheckoutBottomSheet(
                 }
             }
 
+            if (listing.rateNegotiable) {
+                item {
+                    OutlinedCard(
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f))
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isHindi) "अपना प्रस्तावित रेट भेजें (मोलभाव)" else "Propose Your Offer Rate",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (isHindi) "मालिक दर ₹${listing.priceInr.roundToInt()} ${listing.billingUnit}"
+                                        else "Owner rate ₹${listing.priceInr.roundToInt()} ${listing.billingUnit}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = useCustomOfferRate,
+                                    onCheckedChange = { useCustomOfferRate = it },
+                                    modifier = Modifier.testTag("propose_rate_switch")
+                                )
+                            }
+                            if (useCustomOfferRate) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val floor = listing.minChargeInr.takeIf { it > 0 } ?: 1.0
+                                    val minus10 = (listing.priceInr * 0.90).roundToInt().toDouble().coerceAtLeast(floor).roundToInt()
+                                    val ownerAmt = listing.priceInr.roundToInt()
+                                    val plus10 = (listing.priceInr * 1.10).roundToInt()
+                                    items(listOf(minus10, ownerAmt, plus10).distinct()) { suggestion ->
+                                        AssistChip(
+                                            onClick = { customRateText = suggestion.toString() },
+                                            label = { Text("₹$suggestion") }
+                                        )
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = customRateText,
+                                    onValueChange = { customRateText = it.filter { ch -> ch.isDigit() } },
+                                    label = {
+                                        Text(
+                                            if (isHindi) "प्रस्तावित दर (₹ / ${listing.billingUnit})"
+                                            else "Proposed Rate (₹ / ${listing.billingUnit})"
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.CurrencyRupee, contentDescription = null) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth().testTag("propose_rate_input")
+                                )
+                                if (listing.minChargeInr > 0) {
+                                    Text(
+                                        text = if (isHindi) "मालिक न्यूनतम दर: ₹${listing.minChargeInr.roundToInt()} से कम लागू नहीं होगा।"
+                                        else "Minimum owner floor: ₹${listing.minChargeInr.roundToInt()} applies.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Transparent Charge & Commission Breakdown
             pricing?.let { p ->
+                val effectiveUnitRate = customRateArg ?: listing.priceInr
                 item {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -674,7 +791,7 @@ fun BookingCheckoutBottomSheet(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(if (isHindi) "पारदर्शी बिल विवरण" else "Transparent Price Breakdown", style = MaterialTheme.typography.titleSmall)
                             DetailSpecRow(
-                                if (isHindi) "मूल शुल्क (${units}x ₹${listing.priceInr.roundToInt()})" else "Base (${units}x ₹${listing.priceInr.roundToInt()})",
+                                if (isHindi) "मूल शुल्क (${units}x ₹${effectiveUnitRate.roundToInt()})" else "Base (${units}x ₹${effectiveUnitRate.roundToInt()})",
                                 "₹${p.baseAmount.roundToInt()}"
                             )
                             if (p.additionalCharges > 0) DetailSpecRow(if (isHindi) "ट्रांसपोर्ट / प्लेटफ़ॉर्म शुल्क" else "Transport / Platform Fixed Fee", "₹${p.additionalCharges.roundToInt()}")
@@ -791,7 +908,8 @@ fun BookingCheckoutBottomSheet(
                             dropAddress,
                             weightKg.toDoubleOrNull() ?: 0.0,
                             combinedNotes,
-                            couponCode
+                            couponCode,
+                            customRateArg ?: 0.0
                         )
                     },
                     modifier = Modifier
@@ -800,7 +918,13 @@ fun BookingCheckoutBottomSheet(
                         .testTag("confirm_booking_btn")
                 ) {
                     Text(
-                        if (isHindi) "बुकिंग पक्की करें और 4-अंक OTP पाएं" else "Confirm & Generate Handover OTP",
+                        text = if (customRateArg != null) {
+                            if (isHindi) "प्रस्ताव ₹${customRateArg.roundToInt()} भेजें व OTP पाएं"
+                            else "Send Offer ₹${customRateArg.roundToInt()} & Get OTP"
+                        } else {
+                            if (isHindi) "बुकिंग पक्की करें और 4-अंक OTP पाएं"
+                            else "Confirm & Generate Handover OTP"
+                        },
                         fontWeight = FontWeight.SemiBold
                     )
                 }

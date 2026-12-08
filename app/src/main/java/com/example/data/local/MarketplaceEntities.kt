@@ -60,6 +60,9 @@ data class ListingEntity(
     val isActive: Boolean = true,
     val isFeatured: Boolean = false,
     val isDevSample: Boolean = false,
+    val rateNegotiable: Boolean = true,
+    val minChargeInr: Double = 0.0,
+    val customRateNote: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -99,6 +102,8 @@ data class BookingOrderEntity(
     val deliveryNotes: String = "",
     val couponCode: String = "",
     val isDevSample: Boolean = false,
+    val proposedRateInr: Double = 0.0,
+    val ownerCounterRateInr: Double = 0.0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

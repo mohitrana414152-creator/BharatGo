@@ -42,9 +42,11 @@ import com.example.R
 import com.example.core.catalog.MarketplaceModule
 import com.example.core.localization.AppLanguage
 import com.example.core.localization.LocalizationProvider
+import com.example.core.location.IndiaLocationDirectory
+import com.example.core.location.OsmLivePlace
 import com.example.ui.components.*
-import com.example.ui.theme.AmberWarning
-import com.example.ui.theme.AmberWarningContainer
+import com.example.ui.theme.EmeraldSuccess
+import com.example.ui.theme.EmeraldSuccessContainer
 import com.example.ui.viewmodel.ListingWithDistance
 import com.example.ui.viewmodel.MarketplaceUiState
 import kotlinx.coroutines.launch
@@ -60,12 +62,12 @@ fun HomeScreen(
     onOpenAssistant: (String?) -> Unit,
     onOpenListingDetail: (Long) -> Unit,
     onQuickBookOrCart: (Long, Boolean) -> Unit,
+    onOpenOrBookOsmPlace: (OsmLivePlace, Boolean) -> Unit = { _, _ -> },
     onOpenChat: (Long, String) -> Unit,
     onToggleWishlist: (Long) -> Unit,
     onOpenCreateListing: () -> Unit,
     onOpenDriverSignup: () -> Unit,
     onToggleNotifications: (Boolean) -> Unit,
-    onClearDevSamples: () -> Unit = {},
     onOpenCart: () -> Unit,
     onOpenIntegrations: () -> Unit,
     onSearchSubmit: (String) -> Unit
@@ -776,7 +778,7 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Nearby Listings Section Header
+            // 6. Nearby Listings & Real Live Map Places Section Header
             item(key = "nearby_header") {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -789,8 +791,11 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(strings.nearbySectionTitle, style = MaterialTheme.typography.titleLarge)
                             Text(
-                                text = if (isHindi) "${state.filteredListings.size} विकल्प • ${state.settings.searchRadius.display(true)} दायरा"
-                                else "${state.filteredListings.size} listing(s) within ${state.settings.searchRadius.label}",
+                                text = if (isHindi) {
+                                    "${state.filteredListings.size} मालिक लिस्टिंग • ${state.liveOsmPlaces.size} लाइव मैप स्थान (${state.settings.searchRadius.display(true)})"
+                                } else {
+                                    "${state.filteredListings.size} owner listing(s) • ${state.liveOsmPlaces.size} live map place(s)"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -801,42 +806,80 @@ fun HomeScreen(
                             Text(state.settings.searchRadius.display(isHindi))
                         }
                     }
-                    if (state.hasDevSamples) {
-                        Surface(
-                            onClick = onClearDevSamples,
-                            shape = RoundedCornerShape(12.dp),
-                            color = AmberWarningContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 4.dp)
-                                .testTag("home_clear_demo_btn")
+                }
+            }
+
+            // 7. Listings Feed + Real Live OpenStreetMap Places
+            if (state.filteredListings.isEmpty() && state.liveOsmPlaces.isNotEmpty()) {
+                val center = state.settings.selectedLocation
+                items(state.liveOsmPlaces.take(12), key = { "home_osm_${it.osmId}" }) { osm ->
+                    val distKm = IndiaLocationDirectory.haversineKm(center.latitude, center.longitude, osm.latitude, osm.longitude)
+                    ElevatedCard(
+                        onClick = { onOpenOrBookOsmPlace(osm, false) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
+                            .scrollFocusMotion(listState, "home_osm_${osm.osmId}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Surface(color = EmeraldSuccessContainer, shape = RoundedCornerShape(50)) {
+                                    Text(
+                                        text = if (isHindi) "लाइव मैप • OpenStreetMap" else "LIVE MAP • OpenStreetMap",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldSuccess,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
                                 Text(
-                                    text = if (isHindi) "प्रीव्यू के लिए डेमो डेटा चालू है • केवल असली डेटा देखने के लिए टैप करें"
-                                    else "Demo preview listings shown • Tap to switch to Real-Only data",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = AmberWarning,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (isHindi) "हटाएं" else "Clear",
+                                    text = "₹${osm.suggestedPriceInr.roundToInt()} ${if (isHindi) osm.billingUnitHi else osm.billingUnitEn}",
                                     style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AmberWarning
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
                                 )
+                            }
+                            Text(
+                                text = osm.displayName(isHindi),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${osm.subcategory} • ${String.format(java.util.Locale.US, "%.1f", distKm)} km • ${osm.addressLine.ifBlank { center.shortLabel() }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onOpenOrBookOsmPlace(osm, true) },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (isHindi) "अभी बुक करें" else "Book Now")
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenLiveMap,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isHindi) "मैप पर देखें" else "View on Map")
+                                }
                             }
                         }
                     }
                 }
-            }
-
-            // 7. Listings Feed or Honest Empty State
-            if (state.filteredListings.isEmpty()) {
+            } else if (state.filteredListings.isEmpty()) {
                 item(key = "empty_state") {
                     ElevatedCard(
                         modifier = Modifier
@@ -875,20 +918,20 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Button(
+                                    onClick = onOpenLiveMap,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("empty_live_map_btn")
+                                ) {
+                                    Text(if (isHindi) "लाइव मैप खोलें" else "Open Live Map")
+                                }
+                                OutlinedButton(
                                     onClick = onOpenCreateListing,
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("empty_post_listing_btn")
                                 ) {
                                     Text(strings.quickPublishCta)
-                                }
-                                OutlinedButton(
-                                    onClick = onOpenIntegrations,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("empty_integrations_btn")
-                                ) {
-                                    Text(strings.statusBtn)
                                 }
                             }
                         }
@@ -1031,22 +1074,24 @@ private fun QuickBookSpotlightCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                if (listing.isDevSample) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = AmberWarningContainer,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    ) {
-                        Text(
-                            text = if (isHindi) "डेमो प्रीव्यू" else "DEV SAMPLE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AmberWarning,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (listing.rateNegotiable) EmeraldSuccessContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = if (listing.rateNegotiable) {
+                            if (isHindi) "प्रस्ताव संभव" else "OFFER OK"
+                        } else {
+                            if (isHindi) "मालिक दर" else "OWNER RATE"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (listing.rateNegotiable) EmeraldSuccess else MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
                 }
                 Surface(
                     shape = RoundedCornerShape(50),

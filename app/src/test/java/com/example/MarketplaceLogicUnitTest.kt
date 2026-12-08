@@ -106,4 +106,49 @@ class MarketplaceLogicUnitTest {
         assertTrue(entity.codEligible)
         assertEquals("OSM_LIVE_PLACE", entity.verificationStatus)
     }
+
+    @Test
+    fun ownerCanClaimOsmPlaceWithCustomRateAndUnit() {
+        val bilaspur = IndiaLocationDirectory.defaultLocation()
+        val place = OsmLivePlace(
+            osmId = "way_551122",
+            name = "Bilaspur Auto & EV Hub",
+            nameHi = "बिलासपुर ऑटो व EV हब",
+            kind = OsmPlaceKind.AUTO_EV,
+            moduleId = MarketplaceModule.AUTO_CARE_ROADSIDE.id,
+            subcategory = "EV Charging Points",
+            cuisineOrCategory = "EV Fast Charger",
+            addressLine = "Vyapar Vihar, Bilaspur",
+            pinCode = "495001",
+            openingHours = "24x7",
+            latitude = bilaspur.latitude,
+            longitude = bilaspur.longitude,
+            suggestedPriceInr = 250.0,
+            billingUnitEn = "per charge",
+            billingUnitHi = "प्रति चार्ज"
+        )
+        val claimed = place.toListingEntity(
+            anchorLocation = bilaspur,
+            isHindi = true,
+            ownerOverridePriceInr = 420.0,
+            ownerOverrideUnit = "प्रति फुल चार्ज",
+            ownerOverrideName = "Ramesh EV",
+            ownerRateNote = "Fast DC 30kW included",
+            isClaimedByOwner = true
+        )
+        assertEquals(420.0, claimed.priceInr, 0.01)
+        assertEquals("प्रति फुल चार्ज", claimed.billingUnit)
+        assertEquals("Ramesh EV", claimed.ownerName)
+        assertEquals("Fast DC 30kW included", claimed.customRateNote)
+        assertEquals("OWNER_VERIFIED", claimed.verificationStatus)
+        assertEquals(false, claimed.isDevSample)
+    }
+
+    @Test
+    fun catalogCoversAllSixteenGlobalServicesModules() {
+        assertEquals(16, MarketplaceModule.entries.size)
+        assertTrue(MarketplaceModule.entries.contains(MarketplaceModule.BEAUTY_WELLNESS))
+        assertTrue(MarketplaceModule.entries.contains(MarketplaceModule.AUTO_CARE_ROADSIDE))
+        assertTrue(MarketplaceModule.entries.contains(MarketplaceModule.SOLAR_TECH_SMART))
+    }
 }

@@ -245,6 +245,62 @@ private val quickProfessions = listOf(
         defaultDescEn = "Clean AC stay, fresh dining, instant table booking & guest check-in.",
         role = UserRole.BUSINESS_OWNER,
         icon = Icons.Filled.RestaurantMenu
+    ),
+    QuickProfessionPreset(
+        id = "salon_beauty",
+        labelHi = "सैलून / ब्यूटी / योग",
+        labelEn = "Salon / Beauty / Yoga",
+        module = MarketplaceModule.BEAUTY_WELLNESS,
+        subcategory = "Men's & Women's Salon",
+        defaultRateInr = 500,
+        unitHi = "प्रति विज़िट",
+        unitEn = "per visit",
+        defaultDescHi = "हेयरकट, ब्राइडल/मेकअप, मसाज या होम फिटनेस व योग ट्रेनर सेवा।",
+        defaultDescEn = "Home or studio haircut, beauty, bridal, spa & personal fitness trainer.",
+        role = UserRole.SERVICE_PROVIDER,
+        icon = Icons.Filled.FaceRetouchingNatural
+    ),
+    QuickProfessionPreset(
+        id = "auto_ev",
+        labelHi = "कार / EV / रोडसाइड",
+        labelEn = "Car / EV / Roadside",
+        module = MarketplaceModule.AUTO_CARE_ROADSIDE,
+        subcategory = "EV Charging Points",
+        defaultRateInr = 350,
+        unitHi = "प्रति विज़िट",
+        unitEn = "per visit",
+        defaultDescHi = "कार वॉश, बैटरी जम्प-स्टार्ट, पंचर सहायता, टोइंग या EV चार्जिंग प्वाइंट।",
+        defaultDescEn = "Mobile car wash, jump-start, puncture help, towing & EV charging station.",
+        role = UserRole.BUSINESS_OWNER,
+        icon = Icons.Filled.EvStation
+    ),
+    QuickProfessionPreset(
+        id = "solar_tech",
+        labelHi = "सोलर / CCTV / Wi-Fi",
+        labelEn = "Solar / CCTV / Tech",
+        module = MarketplaceModule.SOLAR_TECH_SMART,
+        subcategory = "CCTV & Smart Security",
+        defaultRateInr = 600,
+        unitHi = "प्रति सेवा",
+        unitEn = "per service",
+        defaultDescHi = "सोलर पैनल फिटिंग, इन्वर्टर, CCTV कैमरा, स्मार्ट होम और Wi-Fi सेटअप।",
+        defaultDescEn = "Solar panel service, inverter, CCTV camera, Wi-Fi & smart-home technician.",
+        role = UserRole.SERVICE_PROVIDER,
+        icon = Icons.Filled.SolarPower
+    ),
+    QuickProfessionPreset(
+        id = "banquet_event",
+        labelHi = "बैंक्वेट / इवेंट / टेंट",
+        labelEn = "Banquet / Event / DJ",
+        module = MarketplaceModule.EVENTS,
+        subcategory = "Marriage Garden / Banquet",
+        defaultRateInr = 5000,
+        unitHi = "प्रति दिन",
+        unitEn = "per day",
+        defaultDescHi = "शादी-समारोह, मंडप, टेंट हाउस, कैटरिंग, DJ व फ़ोटोग्राफ़ी की पूरी व्यवस्था।",
+        defaultDescEn = "Complete marriage hall, tent, lighting, catering, DJ & photography booking.",
+        role = UserRole.BUSINESS_OWNER,
+        icon = Icons.Filled.Celebration
     )
 )
 
@@ -283,6 +339,9 @@ fun CreateListingScreen(
     var mobileDigits by remember { mutableStateOf("") }
     var quickRateText by remember { mutableStateOf(selectedPreset.defaultRateInr.toString()) }
     var quickUnitText by remember { mutableStateOf(if (isHindi) selectedPreset.unitHi else selectedPreset.unitEn) }
+    var quickRateNegotiable by remember { mutableStateOf(true) }
+    var quickMinChargeText by remember { mutableStateOf("") }
+    var quickRateNote by remember { mutableStateOf("") }
     var showOptionalQuickDetails by remember { mutableStateOf(false) }
 
     // Shared / Full-Form state
@@ -553,6 +612,51 @@ fun CreateListingScreen(
                             )
                         }
                     }
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (isHindi) "ग्राहक प्रस्ताव / मोलभाव स्वीकार करें" else "Allow Customer Rate Offers",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Switch(checked = quickRateNegotiable, onCheckedChange = { quickRateNegotiable = it })
+                    }
+                    if (quickRateNegotiable) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = quickMinChargeText,
+                                onValueChange = { quickMinChargeText = it.filter { ch -> ch.isDigit() } },
+                                label = { Text(if (isHindi) "न्यूनतम दर (₹)" else "Min Rate (₹)") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(0.9f)
+                            )
+                            OutlinedTextField(
+                                value = quickRateNote,
+                                onValueChange = { quickRateNote = it },
+                                label = { Text(if (isHindi) "दर नोट (वैकल्पिक)" else "Rate Note (Optional)") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.3f)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+
+                    FilledTonalButton(
+                        onClick = { showMapPinPicker = true },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quick_map_pin_btn")
+                    ) {
+                        Icon(Icons.Filled.PinDrop, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (isHindi) "मैप पर अपना सटीक पिन लगाएं (${String.format(java.util.Locale.US, "%.3f, %.3f", customLat, customLng)})"
+                            else "Drop Exact Pin on Live Map (${String.format(java.util.Locale.US, "%.3f, %.3f", customLat, customLng)})"
+                        )
+                    }
                 }
 
                 // Step 3: Collapsed Optional Details
@@ -600,17 +704,6 @@ fun CreateListingScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text(if (isHindi) "कैमरे से लें" else "Camera")
                                 }
-                            }
-                            OutlinedButton(
-                                onClick = { showMapPinPicker = true },
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("quick_map_pin_btn")
-                            ) {
-                                Icon(Icons.Filled.PinDrop, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    if (isHindi) "मैप से सटीक स्थान पिन चुनें (${String.format(java.util.Locale.US, "%.3f, %.3f", customLat, customLng)})"
-                                    else "Pick Map Pin (${String.format(java.util.Locale.US, "%.3f, %.3f", customLat, customLng)})"
-                                )
                             }
                             if (pickedImageUri.isNotBlank()) {
                                 AsyncImage(
@@ -730,9 +823,12 @@ fun CreateListingScreen(
                                 experienceYears = experienceYearsText.toIntOrNull() ?: 1,
                                 workingHours = workingHoursText.ifBlank { "07:00 AM - 09:00 PM" },
                                 operatorIncluded = selectedPreset.id == "tractor",
-                                verificationStatus = "SELF_REGISTERED",
+                                verificationStatus = "OWNER_VERIFIED",
                                 isActive = true,
-                                isDevSample = false
+                                isDevSample = false,
+                                rateNegotiable = quickRateNegotiable,
+                                minChargeInr = quickMinChargeText.toDoubleOrNull()?.coerceIn(0.0, parsedRate) ?: 0.0,
+                                customRateNote = quickRateNote.trim()
                             )
                             onQuickRegisterProvider(listing, finalName, mobileDigits, selectedPreset.role)
                         },
@@ -984,8 +1080,11 @@ fun CreateListingScreen(
                                 fuelPolicy = fuelPolicy,
                                 warrantyInfo = warranty,
                                 operatorIncluded = operatorIncluded,
-                                verificationStatus = "PENDING_REVIEW",
-                                isDevSample = false
+                                verificationStatus = "OWNER_VERIFIED",
+                                isDevSample = false,
+                                rateNegotiable = quickRateNegotiable,
+                                minChargeInr = quickMinChargeText.toDoubleOrNull() ?: 0.0,
+                                customRateNote = quickRateNote.trim()
                             )
                             onPublishListing(listing)
                         },

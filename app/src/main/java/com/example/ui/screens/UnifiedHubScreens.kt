@@ -219,7 +219,7 @@ fun HubMenuScreen(
                 )
                 HubNavCard(
                     title = strings.integrationStatusTitle,
-                    subtitle = if (isHindi) "AI, OTP, पेमेंट, मैप्स, GPS और डेमो डेटा नियंत्रण" else "Live health of AI, OTP, Payment, Maps, GPS & Dev Sample Pack",
+                    subtitle = if (isHindi) "AI, OTP, पेमेंट, मैप्स व लाइव GPS नियंत्रण" else "Live health of AI, OTP, Payment, Maps & GPS",
                     icon = Icons.Filled.SettingsInputComponent,
                     onClick = onOpenIntegrations,
                     tag = "hub_integrations_card"
@@ -305,8 +305,19 @@ fun PartnerDashboardScreen(
     onOpenCreateListing: () -> Unit,
     onToggleActive: (ListingEntity) -> Unit,
     onUpdatePriceStock: (ListingEntity, Double, Int) -> Unit,
+    onUpdateOwnerListingFull: (
+        listing: ListingEntity,
+        newPrice: Double,
+        billingUnit: String,
+        rateNegotiable: Boolean,
+        minChargeInr: Double,
+        customRateNote: String,
+        latitude: Double,
+        longitude: Double
+    ) -> Unit = { l, p, _, _, _, _, _, _ -> onUpdatePriceStock(l, p, l.stockQty) },
     onDeleteListing: (Long) -> Unit,
     onUpdateBookingStatus: (BookingOrderEntity, String) -> Unit,
+    onSendCounterOffer: (BookingOrderEntity, Double) -> Unit = { _, _ -> },
     onVerifyOtpComplete: (BookingOrderEntity, String, String) -> Unit = { _, _, _ -> }
 ) {
     val strings = LocalizationProvider.getStrings(state.settings.language)
@@ -315,6 +326,8 @@ fun PartnerDashboardScreen(
     val gross by animateIntAsState(completed.sumOf { it.baseAmount + it.additionalCharges }.roundToInt(), spring(), label = "gross")
     val commission by animateIntAsState(completed.sumOf { it.commissionAmount }.roundToInt(), spring(), label = "comm")
     val netPayable by animateIntAsState(completed.sumOf { it.netProviderPayout }.roundToInt(), spring(), label = "net")
+
+    var pinPickerListing by remember { mutableStateOf<ListingEntity?>(null) }
 
     Scaffold(
         topBar = {
@@ -344,8 +357,8 @@ fun PartnerDashboardScreen(
                             MetricTile(if (isHindi) "नेट भुगतान" else "Net Payable", "₹$netPayable")
                         }
                         Text(
-                            if (isHindi) "जब ग्राहक आपको बुक करता है: 1) स्वीकार करें → 2) ग्राहक से 4-अंक OTP लेकर नीचे दर्ज करें → 3) बुकिंग पूर्ण व कमाई दर्ज!"
-                            else "How jobs work: 1) Accept booking → 2) Enter customer's 4-digit OTP on arrival/completion → 3) Earnings settle!",
+                            if (isHindi) "जब ग्राहक आपको बुक करता है: 1) स्वीकार करें या नया रेट भेजें → 2) ग्राहक से 4-अंक OTP लेकर दर्ज करें → 3) बुकिंग पूर्ण व कमाई दर्ज!"
+                            else "How jobs work: 1) Accept or send counter-rate → 2) Enter customer's 4-digit OTP on completion → 3) Earnings settle!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.88f)
                         )
@@ -356,6 +369,11 @@ fun PartnerDashboardScreen(
             item { Text(if (isHindi) "आने वाली बुकिंग (${state.bookings.size})" else "Incoming Bookings (${state.bookings.size})", style = MaterialTheme.typography.titleMedium) }
             items(state.bookings, key = { "partner_booking_${it.id}" }) { b ->
                 var otpEntry by remember(b.id) { mutableStateOf("") }
+                var showCounterBox by remember(b.id) { mutableStateOf(false) }
+                var counterRateText by remember(b.id, b.proposedRateInr, b.totalPayable) {
+                    val seed = if (b.proposedRateInr > 0) b.proposedRateInr else b.baseAmount
+                    mutableStateOf(seed.roundToInt().toString())
+                }
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("#${b.id} • ${b.listingTitle}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -364,6 +382,32 @@ fun PartnerDashboardScreen(
                             else "Customer: ${b.customerName} • Net Payout: ₹${b.netProviderPayout.roundToInt()} (${b.paymentMethod})",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (b.proposedRateInr > 0.0 || b.ownerCounterRateInr > 0.0) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (b.proposedRateInr > 0.0) {
+                                    Surface(color = AmberWarningContainer, shape = RoundedCornerShape(8.dp)) {
+                                        Text(
+                                            text = if (isHindi) "ग्राहक प्रस्ताव: ₹${b.proposedRateInr.roundToInt()}" else "Client Offer: ₹${b.proposedRateInr.roundToInt()}",
+                                            color = AmberWarning,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (b.ownerCounterRateInr > 0.0) {
+                                    Surface(color = EmeraldSuccessContainer, shape = RoundedCornerShape(8.dp)) {
+                                        Text(
+                                            text = if (isHindi) "भेजा गया रेट: ₹${b.ownerCounterRateInr.roundToInt()}" else "Counter Sent: ₹${b.ownerCounterRateInr.roundToInt()}",
+                                            color = EmeraldSuccess,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         BookingProcessStepper(
                             bookingStatus = b.bookingStatus,
                             otpVerified = b.otpVerified,
@@ -371,8 +415,41 @@ fun PartnerDashboardScreen(
                         )
                         if (b.bookingStatus == "REQUESTED") {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { onUpdateBookingStatus(b, "ACCEPTED") }, modifier = Modifier.weight(1f)) { Text(if (isHindi) "स्वीकार करें" else "Accept Job") }
-                                OutlinedButton(onClick = { onUpdateBookingStatus(b, "REJECTED") }, modifier = Modifier.weight(1f)) { Text(if (isHindi) "अस्वीकार" else "Reject") }
+                                Button(onClick = { onUpdateBookingStatus(b, "ACCEPTED") }, modifier = Modifier.weight(1f)) {
+                                    Text(if (isHindi) "स्वीकार करें" else "Accept Job")
+                                }
+                                FilledTonalButton(onClick = { showCounterBox = !showCounterBox }, modifier = Modifier.weight(1f)) {
+                                    Text(if (isHindi) "नया रेट (₹)" else "Counter ₹")
+                                }
+                                OutlinedButton(onClick = { onUpdateBookingStatus(b, "REJECTED") }) {
+                                    Text(if (isHindi) "अस्वीकार" else "Reject")
+                                }
+                            }
+                            if (showCounterBox) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = counterRateText,
+                                        onValueChange = { counterRateText = it.filter { ch -> ch.isDigit() } },
+                                        label = { Text(if (isHindi) "मालिक काउंटर रेट (₹)" else "Counter Rate (₹)") },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f).testTag("counter_rate_input_${b.id}")
+                                    )
+                                    Button(
+                                        onClick = {
+                                            val rate = counterRateText.toDoubleOrNull() ?: return@Button
+                                            if (rate > 0.0) {
+                                                onSendCounterOffer(b, rate)
+                                                showCounterBox = false
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("counter_rate_send_${b.id}")
+                                    ) {
+                                        Text(if (isHindi) "भेजें" else "Send")
+                                    }
+                                }
                             }
                         } else if (b.bookingStatus == "ACCEPTED" && !b.otpVerified) {
                             Row(
@@ -398,17 +475,23 @@ fun PartnerDashboardScreen(
                 }
             }
 
-            item { Text(if (isHindi) "मेरी सेवाएं व उपलब्धता (${state.allListings.size})" else "My Services & Availability (${state.allListings.size})", style = MaterialTheme.typography.titleMedium) }
+            item { Text(if (isHindi) "मेरी सेवाएं, रेट और मैप पिन (${state.allListings.size})" else "My Services, Rates & Map Pins (${state.allListings.size})", style = MaterialTheme.typography.titleMedium) }
             items(state.allListings, key = { "partner_listing_${it.id}" }) { l ->
                 var editPrice by remember(l.id, l.priceInr) { mutableStateOf(l.priceInr.roundToInt().toString()) }
+                var editUnit by remember(l.id, l.billingUnit) { mutableStateOf(l.billingUnit) }
+                var editNegotiable by remember(l.id, l.rateNegotiable) { mutableStateOf(l.rateNegotiable) }
+                var editMinCharge by remember(l.id, l.minChargeInr) { mutableStateOf(if (l.minChargeInr > 0) l.minChargeInr.roundToInt().toString() else "") }
+                var editRateNote by remember(l.id, l.customRateNote) { mutableStateOf(l.customRateNote) }
                 var editStock by remember(l.id, l.stockQty) { mutableStateOf(l.stockQty.toString()) }
+                var showAdvancedRates by remember(l.id) { mutableStateOf(false) }
+
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(l.title, style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    if (l.isActive) (if (isHindi) "${l.subcategory} • ऑनलाइन (बुकिंग चालू)" else "${l.subcategory} • Online")
+                                    if (l.isActive) (if (isHindi) "${l.subcategory} • ऑनलाइन (${l.billingUnit})" else "${l.subcategory} • Online (${l.billingUnit})")
                                     else (if (isHindi) "${l.subcategory} • ऑफलाइन (बंद)" else "${l.subcategory} • Offline"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (l.isActive) EmeraldSuccess else MaterialTheme.colorScheme.onSurfaceVariant
@@ -417,19 +500,92 @@ fun PartnerDashboardScreen(
                             Switch(checked = l.isActive, onCheckedChange = { onToggleActive(l) })
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = editPrice, onValueChange = { editPrice = it }, label = { Text("₹") }, modifier = Modifier.weight(1f))
-                            OutlinedTextField(value = editStock, onValueChange = { editStock = it }, label = { Text(if (isHindi) "स्टॉक" else "Stock") }, modifier = Modifier.weight(1f))
-                            Button(onClick = { onUpdatePriceStock(l, editPrice.toDoubleOrNull() ?: l.priceInr, editStock.toIntOrNull() ?: l.stockQty) }) {
-                                Text(if (isHindi) "सहेजें" else "Save")
+                            OutlinedTextField(value = editPrice, onValueChange = { editPrice = it.filter { ch -> ch.isDigit() } }, label = { Text(if (isHindi) "दर ₹" else "Rate ₹") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = editStock, onValueChange = { editStock = it.filter { ch -> ch.isDigit() } }, label = { Text(if (isHindi) "स्टॉक" else "Stock") }, singleLine = true, modifier = Modifier.weight(0.75f))
+                            IconButton(onClick = { showAdvancedRates = !showAdvancedRates }) {
+                                Icon(
+                                    if (showAdvancedRates) Icons.Filled.ExpandLess else Icons.Filled.Tune,
+                                    contentDescription = if (isHindi) "दर नियम" else "Rate options"
+                                )
                             }
                             IconButton(onClick = { onDeleteListing(l.id) }) {
                                 Icon(Icons.Filled.Delete, contentDescription = if (isHindi) "हटाएं" else "Delete", tint = MaterialTheme.colorScheme.error)
                             }
                         }
+                        if (showAdvancedRates) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(value = editUnit, onValueChange = { editUnit = it }, label = { Text(if (isHindi) "इकाई" else "Unit") }, singleLine = true, modifier = Modifier.weight(1f))
+                                OutlinedTextField(value = editMinCharge, onValueChange = { editMinCharge = it.filter { ch -> ch.isDigit() } }, label = { Text(if (isHindi) "न्यूनतम ₹" else "Min ₹") }, singleLine = true, modifier = Modifier.weight(1f))
+                            }
+                            OutlinedTextField(
+                                value = editRateNote,
+                                onValueChange = { editRateNote = it },
+                                label = { Text(if (isHindi) "दर नोट (जैसे रात चार्ज / टूल्स)" else "Rate Note (e.g. tools, extra km)") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(if (isHindi) "ग्राहक मोलभाव (Negotiable)" else "Allow Customer Offers", style = MaterialTheme.typography.bodySmall)
+                                Switch(checked = editNegotiable, onCheckedChange = { editNegotiable = it })
+                            }
+                            OutlinedButton(
+                                onClick = { pinPickerListing = l },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.PinDrop, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isHindi) "मैप पिन स्थान बदलें" else "Move Map Pin Location")
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                val finalPrice = editPrice.toDoubleOrNull() ?: l.priceInr
+                                val finalMin = editMinCharge.toDoubleOrNull() ?: 0.0
+                                onUpdatePriceStock(l, finalPrice, editStock.toIntOrNull() ?: l.stockQty)
+                                onUpdateOwnerListingFull(
+                                    l,
+                                    finalPrice,
+                                    editUnit.ifBlank { l.billingUnit },
+                                    editNegotiable,
+                                    finalMin,
+                                    editRateNote,
+                                    l.latitude,
+                                    l.longitude
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (isHindi) "मालिक दर व विवरण सहेजें" else "Save Owner Rate & Details")
+                        }
                     }
                 }
             }
         }
+    }
+
+    pinPickerListing?.let { targetListing ->
+        MapPinPickerBottomSheet(
+            initialLat = targetListing.latitude,
+            initialLng = targetListing.longitude,
+            isHindi = isHindi,
+            onConfirmPin = { newLat, newLng ->
+                onUpdateOwnerListingFull(
+                    targetListing,
+                    targetListing.priceInr,
+                    targetListing.billingUnit,
+                    targetListing.rateNegotiable,
+                    targetListing.minChargeInr,
+                    targetListing.customRateNote,
+                    newLat,
+                    newLng
+                )
+            },
+            onDismiss = { pinPickerListing = null }
+        )
     }
 }
 
@@ -673,9 +829,7 @@ fun AdminConsoleScreen(
 @Composable
 fun IntegrationStatusScreen(
     state: MarketplaceUiState,
-    onBack: () -> Unit,
-    onLoadDevSamples: () -> Unit,
-    onClearDevSamples: () -> Unit
+    onBack: () -> Unit
 ) {
     val strings = LocalizationProvider.getStrings(state.settings.language)
     val isHindi = strings.isHindi
@@ -738,39 +892,6 @@ fun IntegrationStatusScreen(
 
             item {
                 PermissionsHubCard(isHindi = isHindi)
-            }
-
-            item {
-                OutlinedCard(
-                    colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (isHindi) "डेवलपमेंट डेमो डेटा पैक" else "Development Environment Test Pack", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (isHindi) "रिलीज़ बिल्ड शून्य नकली डेटा के साथ शुरू होता है। टेस्टिंग व प्रीव्यू के लिए स्पष्ट रूप से चिह्नित 'डेमो प्रीव्यू' रिकॉर्ड लोड या साफ़ कर सकते हैं।"
-                            else "Production starts with zero fake listings or providers. Only in a development test session, you may optionally load clearly labeled DEV SAMPLE records.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onLoadDevSamples,
-                                modifier = Modifier.weight(1f).testTag("load_dev_samples_btn")
-                            ) {
-                                Text(if (isHindi) "डेमो डेटा लोड करें" else "Load Dev Samples")
-                            }
-                            if (state.hasDevSamples) {
-                                OutlinedButton(
-                                    onClick = onClearDevSamples,
-                                    modifier = Modifier.weight(1f).testTag("clear_dev_samples_btn")
-                                ) {
-                                    Text(if (isHindi) "डेमो हटाएं" else "Clear Samples")
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             items(items) { status ->

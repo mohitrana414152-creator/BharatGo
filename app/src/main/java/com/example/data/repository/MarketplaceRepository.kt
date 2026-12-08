@@ -62,6 +62,31 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
         dao.updateListing(listing.copy(priceInr = newPrice.coerceAtLeast(1.0), stockQty = newStock.coerceAtLeast(0)))
     }
 
+    suspend fun updateListingOwnerRate(
+        listing: ListingEntity,
+        newPrice: Double,
+        billingUnit: String,
+        rateNegotiable: Boolean,
+        minChargeInr: Double,
+        customRateNote: String,
+        latitude: Double = listing.latitude,
+        longitude: Double = listing.longitude
+    ) {
+        val safePrice = newPrice.coerceAtLeast(1.0)
+        val safeMin = minChargeInr.coerceIn(0.0, safePrice)
+        dao.updateListing(
+            listing.copy(
+                priceInr = safePrice,
+                billingUnit = billingUnit.ifBlank { listing.billingUnit },
+                rateNegotiable = rateNegotiable,
+                minChargeInr = safeMin,
+                customRateNote = customRateNote.trim(),
+                latitude = latitude,
+                longitude = longitude
+            )
+        )
+    }
+
     suspend fun verifyListingAsAdmin(listing: ListingEntity, newStatus: String) {
         dao.updateListing(listing.copy(verificationStatus = newStatus))
         dao.insertAuditLog(
@@ -80,12 +105,48 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
     suspend fun ensureOsmPlaceListing(
         osmPlace: com.example.core.location.OsmLivePlace,
         anchorLocation: com.example.core.location.IndiaLocationNode,
-        isHindi: Boolean
+        isHindi: Boolean,
+        ownerOverridePriceInr: Double? = null,
+        ownerOverrideUnit: String? = null,
+        ownerOverrideName: String? = null,
+        ownerRateNote: String = "",
+        rateNegotiable: Boolean = true,
+        minChargeInr: Double = 0.0,
+        isClaimedByOwner: Boolean = false
     ): Long {
         val cloudKey = "osm_${osmPlace.osmId}"
         val existing = dao.getListingByCloudId(cloudKey)
-        if (existing != null) return existing.id
-        val entity = osmPlace.toListingEntity(anchorLocation, isHindi)
+        if (existing != null) {
+            if (isClaimedByOwner) {
+                val safePrice = (ownerOverridePriceInr ?: existing.priceInr).coerceAtLeast(1.0)
+                val updated = existing.copy(
+                    priceInr = safePrice,
+                    billingUnit = ownerOverrideUnit?.takeIf { it.isNotBlank() } ?: existing.billingUnit,
+                    ownerName = ownerOverrideName?.takeIf { it.isNotBlank() } ?: existing.ownerName,
+                    customRateNote = ownerRateNote.trim(),
+                    rateNegotiable = rateNegotiable,
+                    minChargeInr = minChargeInr.coerceIn(0.0, safePrice),
+                    verificationStatus = "OWNER_VERIFIED",
+                    conditionLabel = "OWNER_PRICED_MAP",
+                    bookingMode = "INSTANT",
+                    isFeatured = true
+                )
+                dao.updateListing(updated)
+            }
+            return existing.id
+        }
+        val entity = osmPlace.toListingEntity(
+            anchorLocation = anchorLocation,
+            isHindi = isHindi,
+            ownerOverridePriceInr = ownerOverridePriceInr,
+            ownerOverrideUnit = ownerOverrideUnit,
+            ownerOverrideName = ownerOverrideName,
+            ownerRateNote = ownerRateNote,
+            isClaimedByOwner = isClaimedByOwner
+        ).copy(
+            rateNegotiable = rateNegotiable,
+            minChargeInr = minChargeInr.coerceAtLeast(0.0)
+        )
         return dao.insertListing(entity)
     }
 
@@ -159,7 +220,8 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
     suspend fun calculatePricing(
         listing: ListingEntity,
         quantityOrUnits: Int,
-        couponCode: String
+        couponCode: String,
+        customUnitRateInr: Double? = null
     ): PricingBreakdown {
         val rule = dao.getCommissionRule(listing.moduleId)
         val commissionPct = rule?.commissionPct ?: MarketplaceModule.fromId(listing.moduleId).defaultCommissionPct
@@ -167,7 +229,12 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
         val gstPct = rule?.gstPct ?: 18.0
 
         val units = quantityOrUnits.coerceAtLeast(1)
-        val base = listing.priceInr * units
+        val unitRate = if (customUnitRateInr != null && customUnitRateInr > 0.0) {
+            max(customUnitRateInr, listing.minChargeInr.coerceAtLeast(1.0))
+        } else {
+            listing.priceInr
+        }
+        val base = unitRate * units
         val additional = listing.transportFeeInr + fixedFee
         val deposit = listing.depositInr
         val commission = (base * (commissionPct / 100.0)) + fixedFee
@@ -203,7 +270,8 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
         dropAddress: String,
         packageWeightKg: Double,
         deliveryNotes: String,
-        couponCode: String
+        couponCode: String,
+        proposedRateInr: Double = 0.0
     ): Result<BookingOrderEntity> {
         return try {
             if (paymentMethod in listOf("UPI", "CARD", "NETBANKING", "WALLET")) {
@@ -218,10 +286,26 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
             }
 
             val units = if (listing.moduleId == MarketplaceModule.BUY_SELL.id) quantity else durationHours.coerceAtLeast(1)
-            val pricing = calculatePricing(listing, units, couponCode)
+            val hasCustomOffer = listing.rateNegotiable && proposedRateInr > 0.0 && kotlin.math.abs(proposedRateInr - listing.priceInr) >= 1.0
+            val effectiveOfferRate = if (hasCustomOffer) {
+                max(proposedRateInr, listing.minChargeInr.coerceAtLeast(1.0))
+            } else 0.0
+
+            val pricing = calculatePricing(
+                listing = listing,
+                quantityOrUnits = units,
+                couponCode = couponCode,
+                customUnitRateInr = effectiveOfferRate.takeIf { it > 0.0 }
+            )
             val otp = Random.nextInt(1000, 9999).toString()
             val isProduct = listing.moduleId == MarketplaceModule.BUY_SELL.id
-            val isInstant = listing.bookingMode == "INSTANT"
+            val isInstant = listing.bookingMode == "INSTANT" && !hasCustomOffer
+            val combinedNotes = if (hasCustomOffer) {
+                listOfNotNull(
+                    "Customer Offer: ₹${effectiveOfferRate.toInt()}/${listing.billingUnit}",
+                    deliveryNotes.takeIf { it.isNotBlank() }
+                ).joinToString(" | ")
+            } else deliveryNotes
 
             val booking = BookingOrderEntity(
                 listingId = listing.id,
@@ -255,9 +339,10 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
                 pickupAddress = pickupAddress,
                 dropAddress = dropAddress,
                 packageWeightKg = packageWeightKg,
-                deliveryNotes = deliveryNotes,
+                deliveryNotes = combinedNotes,
                 couponCode = couponCode.trim(),
-                isDevSample = listing.isDevSample
+                isDevSample = false,
+                proposedRateInr = effectiveOfferRate
             )
 
             val newId = dao.insertBookingIfAvailable(
@@ -269,6 +354,43 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    suspend fun sendBookingCounterOffer(
+        booking: BookingOrderEntity,
+        counterRateInr: Double
+    ): BookingOrderEntity {
+        val safeRate = counterRateInr.coerceAtLeast(1.0)
+        val units = if (booking.moduleId == MarketplaceModule.BUY_SELL.id) booking.quantity else booking.durationHours.coerceAtLeast(1)
+        val rule = dao.getCommissionRule(booking.moduleId)
+        val commissionPct = rule?.commissionPct ?: MarketplaceModule.fromId(booking.moduleId).defaultCommissionPct
+        val fixedFee = rule?.fixedFeeInr ?: 0.0
+        val gstPct = rule?.gstPct ?: 18.0
+
+        val newBase = safeRate * units
+        val newCommission = (newBase * (commissionPct / 100.0)) + fixedFee
+        val newGst = newCommission * (gstPct / 100.0)
+        val newTotal = max(0.0, newBase + booking.additionalCharges + booking.depositAmount + newGst - booking.discountAmount)
+        val newPayout = max(0.0, newBase - newCommission)
+        val counterTag = "Owner Counter: ₹${safeRate.toInt()}"
+        val updatedNotes = listOf(counterTag, booking.deliveryNotes.takeIf { it.isNotBlank() })
+            .filterNotNull()
+            .joinToString(" | ")
+            .take(500)
+
+        val updated = booking.copy(
+            baseAmount = newBase,
+            gstAmount = newGst,
+            commissionAmount = newCommission,
+            totalPayable = newTotal,
+            netProviderPayout = newPayout,
+            ownerCounterRateInr = safeRate,
+            bookingStatus = "REQUESTED",
+            deliveryNotes = updatedNotes,
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateBooking(updated)
+        return updated
     }
 
     suspend fun updateBookingStatus(booking: BookingOrderEntity, newStatus: String) {
@@ -394,372 +516,8 @@ class MarketplaceRepository(private val dao: MarketplaceDao) {
         )
     }
 
-    /**
-     * Explicit Development-Mode Sample Pack only (never seeded automatically in production).
-     * Clearly tagged with `isDevSample = true` so UI displays a DEV SAMPLE badge.
-     */
-    suspend fun seedDevelopmentSampleData() {
-        val bilaspur = IndiaLocationDirectory.locations.first { it.cityOrVillage == "Bilaspur" && it.stateOrUt == "Chhattisgarh" }
-        val raipur = IndiaLocationDirectory.locations.first { it.cityOrVillage == "Raipur" }
-        val jaipur = IndiaLocationDirectory.locations.first { it.cityOrVillage == "Jaipur" }
-        val bengaluru = IndiaLocationDirectory.locations.first { it.cityOrVillage == "Bengaluru" }
-        val delhi = IndiaLocationDirectory.locations.first { it.pinCode == "110001" }
-
-        val samples = listOf(
-            ListingEntity(
-                moduleId = MarketplaceModule.HUMAN_SERVICES.id,
-                subcategory = "Personal Drivers",
-                title = "अनुभवी हाईवे और सिटी कार ड्राइवर (SUV/सेडान)",
-                description = "8 साल का सुरक्षित ड्राइविंग अनुभव, वैध LMV कमर्शियल लाइसेंस। घंटे, पूरे दिन या साप्ताहिक बुकिंग उपलब्ध।",
-                ownerName = "डेमो: राजेश वर्मा",
-                ownerRole = "सेवा प्रदाता",
-                priceInr = 250.0,
-                billingUnit = "प्रति घंटा",
-                depositInr = 0.0,
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                tehsil = bilaspur.tehsil,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude,
-                longitude = bilaspur.longitude,
-                serviceRadiusKm = 35,
-                codEligible = true,
-                bookingMode = "REQUEST_TO_BOOK",
-                workingHours = "सुबह 06:00 - रात 10:00",
-                experienceYears = 8,
-                certificateOrLicence = "LMV-TR कमर्शियल लाइसेंस (डेमो प्रीव्यू)",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.HUMAN_SERVICES.id,
-                subcategory = "Plumbers",
-                title = "तुरंत प्लंबिंग, नल फिटिंग व टंकी रिपेयर",
-                description = "लीकेज मरम्मत, मोटर पाइपलाइन, बाथरूम फिटिंग और वॉटर टैंक सफाई 5 किमी के अंदर।",
-                ownerName = "डेमो: मनोज साहू",
-                ownerRole = "सेवा प्रदाता",
-                priceInr = 350.0,
-                billingUnit = "प्रति विज़िट",
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude + 0.012,
-                longitude = bilaspur.longitude + 0.009,
-                serviceRadiusKm = 15,
-                codEligible = true,
-                bookingMode = "INSTANT",
-                experienceYears = 6,
-                certificateOrLicence = "ITI प्लंबिंग प्रमाणपत्र (डेमो प्रीव्यू)",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.PROPERTY.id,
-                subcategory = "Rooms",
-                title = "फर्निश्ड AC स्टूडियो कमरा (व्यापार विहार)",
-                description = "साफ-सुथरा 1RK कमरा, Wi-Fi, RO पानी, पावर बैकअप और पार्किंग सुविधा। दैनिक व मासिक किराया उपलब्ध।",
-                ownerName = "डेमो: सुनीता तिवारी",
-                ownerRole = "प्रॉपर्टी मालिक",
-                priceInr = 950.0,
-                billingUnit = "प्रति दिन",
-                depositInr = 1000.0,
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude - 0.008,
-                longitude = bilaspur.longitude + 0.004,
-                serviceRadiusKm = 50,
-                codEligible = false,
-                bookingMode = "REQUEST_TO_BOOK",
-                amenitiesCsv = "Wi-Fi, AC, RO पानी, पार्किंग, CCTV",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.AGRICULTURE.id,
-                subcategory = "Tractor Operators",
-                title = "45HP ट्रैक्टर व रोटावेटर (ऑपरेटर सहित)",
-                description = "खेत जुताई, रोटावेटर और कृषि माल ढुलाई के लिए बिलासपुर व बिल्हा क्षेत्र में उपलब्ध।",
-                ownerName = "डेमो: किशन एग्रो सेवा",
-                ownerRole = "मशीन मालिक",
-                priceInr = 750.0,
-                billingUnit = "प्रति घंटा",
-                depositInr = 500.0,
-                transportFeeInr = 200.0,
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude + 0.03,
-                longitude = bilaspur.longitude - 0.02,
-                serviceRadiusKm = 40,
-                codEligible = true,
-                operatorIncluded = true,
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.BUY_SELL.id,
-                subcategory = "Laptops",
-                title = "बिज़नेस लैपटॉप (16GB RAM / 512GB SSD) - वारंटी सहित",
-                description = "टेस्टेड A-ग्रेड लैपटॉप, ओरिजिनल चार्जर, GST बिल और 6 महीने की सेलर वारंटी। COD उपलब्ध।",
-                ownerName = "डेमो: भारत टेक हब",
-                ownerRole = "विक्रेता",
-                priceInr = 24500.0,
-                billingUnit = "प्रति पीस",
-                conditionLabel = "Used - Like New",
-                brand = "ThinkPad",
-                stockQty = 5,
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude + 0.018,
-                longitude = bilaspur.longitude - 0.012,
-                serviceRadiusKm = 50,
-                codEligible = true,
-                bookingMode = "INSTANT",
-                warrantyInfo = "6 महीने हार्डवेयर वारंटी",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.DELIVERY_LOGISTICS.id,
-                subcategory = "Mini Truck Booking",
-                title = "टाटा एस मिनी ट्रक — घर शिफ्टिंग व सामान ट्रांसपोर्ट",
-                description = "शहर और ज़िले के अंदर 750 किलो तक सामान ढुलाई, हेल्पर सहायता और OTP डिलीवरी पुष्टि के साथ।",
-                ownerName = "डेमो: सेठी लॉजिस्टिक्स",
-                ownerRole = "डिलीवरी पार्टनर",
-                priceInr = 650.0,
-                billingUnit = "प्रति ट्रिप",
-                transportFeeInr = 100.0,
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude - 0.015,
-                longitude = bilaspur.longitude - 0.01,
-                serviceRadiusKm = 50,
-                codEligible = true,
-                bookingMode = "REQUEST_TO_BOOK",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.VEHICLES.id,
-                subcategory = "Cars",
-                title = "कॉम्पैक्ट SUV कार किराया (सेल्फ-ड्राइव / ड्राइवर)",
-                description = "कंप्रीहेंसिव बीमा, FASTag और 250 किमी/दिन लिमिट के साथ साफ SUV कार।",
-                ownerName = "डेमो: हरप्रीत मोटर्स",
-                ownerRole = "वाहन मालिक",
-                priceInr = 2200.0,
-                billingUnit = "प्रति दिन",
-                depositInr = 3000.0,
-                stateOrUt = raipur.stateOrUt,
-                district = raipur.district,
-                cityOrVillage = raipur.cityOrVillage,
-                pinCode = raipur.pinCode,
-                latitude = raipur.latitude,
-                longitude = raipur.longitude,
-                serviceRadiusKm = 50,
-                codEligible = false,
-                fuelPolicy = "फुल-टू-फुल पेट्रोल",
-                mileageRules = "250 किमी/दिन शामिल; अतिरिक्त ₹12/किमी",
-                certificateOrLicence = "रेंटल परमिट व बीमा (डेमो प्रीव्यू)",
-                verificationStatus = "DEV_SAMPLE",
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.EVENTS.id,
-                subcategory = "Photographers",
-                title = "वेडिंग व इवेंट फोटोग्राफर + 4K ड्रोन टीम",
-                description = "शादी, जन्मदिन व कॉर्पोरेट इवेंट के लिए कैंडिड फोटोग्राफी और एडिटेड वीडियो पैकेज।",
-                ownerName = "डेमो: कलामंच स्टूडियो",
-                ownerRole = "सेवा प्रदाता",
-                priceInr = 4500.0,
-                billingUnit = "हाफ-डे",
-                depositInr = 500.0,
-                stateOrUt = jaipur.stateOrUt,
-                district = jaipur.district,
-                cityOrVillage = jaipur.cityOrVillage,
-                pinCode = jaipur.pinCode,
-                latitude = jaipur.latitude,
-                longitude = jaipur.longitude,
-                serviceRadiusKm = 50,
-                codEligible = false,
-                bookingMode = "REQUEST_TO_BOOK",
-                verificationStatus = "DEV_SAMPLE",
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.BUY_SELL.id,
-                subcategory = "Mobiles",
-                title = "5G स्मार्टफोन 8GB/128GB (बिल व बॉक्स सहित)",
-                description = "सुपर AMOLED डिस्प्ले, 5000mAh बैटरी, 10 महीने पुरानी कंडीशन, कैश ऑन डिलीवरी उपलब्ध।",
-                ownerName = "डेमो: अरविंद डिजिटल",
-                ownerRole = "विक्रेता",
-                priceInr = 12800.0,
-                billingUnit = "प्रति पीस",
-                conditionLabel = "Used - Like New",
-                brand = "Galaxy",
-                stockQty = 3,
-                stateOrUt = bengaluru.stateOrUt,
-                district = bengaluru.district,
-                cityOrVillage = bengaluru.cityOrVillage,
-                pinCode = bengaluru.pinCode,
-                latitude = bengaluru.latitude,
-                longitude = bengaluru.longitude,
-                serviceRadiusKm = 50,
-                codEligible = true,
-                bookingMode = "INSTANT",
-                verificationStatus = "DEV_SAMPLE",
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.PROFESSIONAL.id,
-                subcategory = "Chartered Accountants",
-                title = "GST रजिस्ट्रेशन, ITR और व्यापार सलाह",
-                description = "छोटे दुकानदारों व MSME के लिए 1 घंटे की ऑनलाइन/ऑफलाइन टैक्स व GST सलाह।",
-                ownerName = "डेमो: मेहता एंड एसोसिएट्स",
-                ownerRole = "पेशेवर",
-                priceInr = 1200.0,
-                billingUnit = "प्रति सेशन",
-                stateOrUt = delhi.stateOrUt,
-                district = delhi.district,
-                cityOrVillage = delhi.cityOrVillage,
-                pinCode = delhi.pinCode,
-                latitude = delhi.latitude,
-                longitude = delhi.longitude,
-                serviceRadiusKm = 50,
-                codEligible = false,
-                bookingMode = "SCHEDULED",
-                certificateOrLicence = "ICAI पंजीकृत (डेमो प्रीव्यू)",
-                verificationStatus = "DEV_SAMPLE",
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.PROPERTY.id,
-                subcategory = "Houses",
-                title = "2BHK स्वतंत्र किराए का घर (सिविल लाइंस)",
-                description = "परिवारों के लिए हवादार 2 बेडरूम घर, कार पार्किंग, 24x7 पानी, मॉड्यूलर किचन। सीधे मैप पर पिन देख कर बुक करें।",
-                ownerName = "डेमो: शर्मा निवास",
-                ownerRole = "प्रॉपर्टी मालिक",
-                priceInr = 11500.0,
-                billingUnit = "प्रति माह",
-                depositInr = 11500.0,
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude + 0.009,
-                longitude = bilaspur.longitude - 0.011,
-                serviceRadiusKm = 50,
-                codEligible = false,
-                bookingMode = "REQUEST_TO_BOOK",
-                amenitiesCsv = "2BHK, कार पार्किंग, 24x7 पानी, बालकनी",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.RESTAURANTS.id,
-                subcategory = "Hotels & Rooms",
-                title = "ग्रैंड अमराई बुटीक होटल व डीलक्स रूम",
-                description = "AC डीलक्स कमरा, मुफ़्त नाश्ता, हाई-स्पीड Wi-Fi व तुरंत चेक-इन। रेलवे स्टेशन से 1.5 किमी।",
-                ownerName = "डेमो: होटल अमराई",
-                ownerRole = "बिज़नेस मालिक",
-                priceInr = 1850.0,
-                billingUnit = "प्रति रात",
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude + 0.004,
-                longitude = bilaspur.longitude + 0.014,
-                serviceRadiusKm = 50,
-                codEligible = true,
-                bookingMode = "INSTANT",
-                workingHours = "24 घंटे चेक-इन",
-                amenitiesCsv = "AC, फ्री ब्रेकफास्ट, Wi-Fi, रूम सर्विस",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.RESTAURANTS.id,
-                subcategory = "Restaurants & Family Dining",
-                title = "केसरिया रसोई फैमिली रेस्टोरेंट • टेबल व थाली बुकिंग",
-                description = "शुद्ध शाकाहारी भारतीय थाली, फैमिली डाइनिंग टेबल रिजर्वेशन और ताज़ा टिफिन पैक सुविधा।",
-                ownerName = "डेमो: केसरिया रसोई",
-                ownerRole = "बिज़नेस मालिक",
-                priceInr = 260.0,
-                billingUnit = "प्रति थाली",
-                stateOrUt = bilaspur.stateOrUt,
-                district = bilaspur.district,
-                cityOrVillage = bilaspur.cityOrVillage,
-                pinCode = bilaspur.pinCode,
-                latitude = bilaspur.latitude - 0.011,
-                longitude = bilaspur.longitude + 0.011,
-                serviceRadiusKm = 30,
-                codEligible = true,
-                bookingMode = "INSTANT",
-                workingHours = "सुबह 11:00 - रात 11:00",
-                amenitiesCsv = "AC डाइनिंग, टेबल बुकिंग, शुद्ध शाकाहारी, टिफिन",
-                verificationStatus = "DEV_SAMPLE",
-                isFeatured = true,
-                isDevSample = true
-            ),
-            ListingEntity(
-                moduleId = MarketplaceModule.RESTAURANTS.id,
-                subcategory = "Hotels & Rooms",
-                title = "राजपुताना हेरिटेज हवेली होटल (जयपुर)",
-                description = "गुलाबी नगरी केंद्र के पास पारंपरिक कमरा, रूफटॉप रेस्टोरेंट और फैमिली स्टे पैकेज।",
-                ownerName = "डेमो: हवेली स्टे जयपुर",
-                ownerRole = "बिज़नेस मालिक",
-                priceInr = 2400.0,
-                billingUnit = "प्रति रात",
-                stateOrUt = jaipur.stateOrUt,
-                district = jaipur.district,
-                cityOrVillage = jaipur.cityOrVillage,
-                pinCode = jaipur.pinCode,
-                latitude = jaipur.latitude + 0.01,
-                longitude = jaipur.longitude - 0.01,
-                serviceRadiusKm = 60,
-                codEligible = true,
-                bookingMode = "REQUEST_TO_BOOK",
-                amenitiesCsv = "रूफटॉप डाइनिंग, AC, पार्किंग, गाइड सहायता",
-                verificationStatus = "DEV_SAMPLE",
-                isDevSample = true
-            )
-        )
-        dao.insertListings(samples)
-        dao.insertAuditLog(
-            AdminAuditLogEntity(
-                actionTitle = "डेमो प्रीव्यू लोड हुआ",
-                targetEntity = "Listings",
-                detail = "${samples.size} डेमो प्रीव्यू लिस्टिंग (DEV_SAMPLE) जोड़ी गईं।"
-            )
-        )
-    }
-
-    suspend fun clearDevelopmentSampleData() {
+    suspend fun clearLegacySampleRecordsIfPresent() {
         dao.clearDevSampleBookings()
         dao.clearDevSampleListings()
-        dao.insertAuditLog(
-            AdminAuditLogEntity(
-                actionTitle = "Dev Sample Pack Cleared",
-                targetEntity = "Listings & Bookings",
-                detail = "Removed all DEV_SAMPLE test records."
-            )
-        )
     }
 }

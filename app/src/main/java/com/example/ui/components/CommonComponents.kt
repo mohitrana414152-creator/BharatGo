@@ -77,6 +77,9 @@ fun moduleIcon(module: MarketplaceModule): ImageVector = when (module) {
     MarketplaceModule.AGRICULTURE -> Icons.Filled.Agriculture
     MarketplaceModule.DAILY_NEEDS -> Icons.Filled.LocalLaundryService
     MarketplaceModule.RESTAURANTS -> Icons.Filled.RestaurantMenu
+    MarketplaceModule.BEAUTY_WELLNESS -> Icons.Filled.FaceRetouchingNatural
+    MarketplaceModule.AUTO_CARE_ROADSIDE -> Icons.Filled.CarRepair
+    MarketplaceModule.SOLAR_TECH_SMART -> Icons.Filled.SolarPower
 }
 
 data class ModulePalette(
@@ -100,6 +103,9 @@ fun modulePalette(module: MarketplaceModule): ModulePalette = when (module) {
     MarketplaceModule.AGRICULTURE -> ModulePalette(Color(0xFF254E1A), Color(0xFF3C7829), Color(0xFF5A9E3C), Color(0xFFFFEAA0))
     MarketplaceModule.DAILY_NEEDS -> ModulePalette(Color(0xFF5B3719), Color(0xFF8E5624), Color(0xFFBD7836), Color(0xFFFFE5BE))
     MarketplaceModule.RESTAURANTS -> ModulePalette(Color(0xFF7A1C1C), Color(0xFFB73225), Color(0xFFE05A36), Color(0xFFFFE0A6))
+    MarketplaceModule.BEAUTY_WELLNESS -> ModulePalette(Color(0xFF6B1E4B), Color(0xFF9E2B6E), Color(0xFFCB5598), Color(0xFFFFD9EE))
+    MarketplaceModule.AUTO_CARE_ROADSIDE -> ModulePalette(Color(0xFF1D3557), Color(0xFF2B4C7E), Color(0xFF457B9D), Color(0xFFD8F3FF))
+    MarketplaceModule.SOLAR_TECH_SMART -> ModulePalette(Color(0xFF1F4E2E), Color(0xFF2F7546), Color(0xFF499E65), Color(0xFFE9FFBC))
 }
 
 @Composable
@@ -342,32 +348,24 @@ fun ListingMarketplaceCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (listing.isDevSample) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = AmberWarningContainer
-                            ) {
-                                Text(
-                                    text = if (isHindi) "डेमो प्रीव्यू" else "DEV SAMPLE",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = AmberWarning,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = EmeraldSuccessContainer
-                            ) {
-                                Text(
-                                    text = if (isHindi) "असली प्रदाता" else "REAL PROVIDER",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = EmeraldSuccess,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                                )
-                            }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = EmeraldSuccessContainer
+                        ) {
+                            Text(
+                                text = when {
+                                    listing.verificationStatus == "OWNER_VERIFIED" || listing.conditionLabel == "OWNER_PRICED_MAP" ->
+                                        if (isHindi) "मालिक रेट तय" else "OWNER PRICED"
+                                    listing.cloudId.startsWith("osm_") ->
+                                        if (isHindi) "लाइव मैप" else "LIVE MAP"
+                                    else ->
+                                        if (isHindi) "सक्रिय सेवा" else "LIVE LISTING"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSuccess,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
                         }
                     }
 
@@ -556,12 +554,32 @@ fun ListingMarketplaceCard(
                     }
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                        color = if (listing.rateNegotiable) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                        }
                     ) {
                         Text(
-                            text = if (isHindi) "4-अंक OTP सुरक्षा" else "OTP Verified",
+                            text = if (listing.rateNegotiable) {
+                                if (isHindi) "रेट मोलभाव संभव" else "Negotiable Rate"
+                            } else {
+                                if (isHindi) "तय मालिक रेट" else "Fixed Owner Rate"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            color = if (listing.rateNegotiable) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = if (isHindi) "OTP सुरक्षित" else "OTP Verified",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

@@ -59,9 +59,7 @@ data class MarketplaceUiState(
     val liveOsmPlaces: List<OsmLivePlace> = emptyList(),
     val isLoadingOsmPlaces: Boolean = false,
     val osmPlacesError: String? = null
-) {
-    val hasDevSamples: Boolean get() = allListings.any { it.isDevSample }
-}
+)
 
 private data class MapAndStatusState(
     val isDetectingGps: Boolean,
@@ -95,7 +93,10 @@ class MarketplaceViewModel(
             startCloudObservers(firestoreSync)
         }
         viewModelScope.launch {
+            repository.clearLegacySampleRecordsIfPresent()
             val settings = prefsStore.settingsFlow.firstOrNull()
+            val startLoc = settings?.selectedLocation ?: IndiaLocationDirectory.defaultLocation()
+            loadNearbyOsmPlaces(startLoc.latitude, startLoc.longitude, forceRefresh = false)
             if (settings != null && (settings.quickUserName.isNotBlank() || settings.maskedMobile.isNotBlank())) {
                 val local = repository.userProfile.firstOrNull() ?: UserProfileEntity()
                 val shouldUpdateName = settings.quickUserName.isNotBlank() &&
@@ -378,6 +379,138 @@ class MarketplaceViewModel(
         }
     }
 
+    fun claimOsmPlaceWithOwnerRate(
+        osmPlace: OsmLivePlace,
+        ownerName: String,
+        mobileDigitsOnly: String,
+        priceInr: Double,
+        billingUnit: String,
+        rateNegotiable: Boolean,
+        minChargeInr: Double,
+        rateNote: String,
+        onListingReady: (Long) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val cleanName = ownerName.trim().ifBlank { uiState.value.userProfile.displayName }
+            val masked = if (mobileDigitsOnly.length >= 4) "••••••${mobileDigitsOnly.takeLast(4)}" else ""
+            if (masked.isNotBlank()) {
+                prefsStore.updateMaskedMobile(masked)
+            }
+            val currentProfile = uiState.value.userProfile
+            val roles = currentProfile.activeRoleIdsCsv.split(",").filter { it.isNotBlank() }.toMutableSet()
+            roles.add(UserRole.BUSINESS_OWNER.id)
+            val updatedProfile = currentProfile.copy(
+                displayName = cleanName,
+                kycReferenceNote = if (masked.isNotBlank()) "Mob (Private): $masked" else currentProfile.kycReferenceNote,
+                activeRoleIdsCsv = roles.joinToString(",")
+            )
+            repository.updateProfile(updatedProfile)
+            firestoreSync?.upsertUserProfile(updatedProfile)
+
+            val id = repository.ensureOsmPlaceListing(
+                osmPlace = osmPlace,
+                anchorLocation = uiState.value.settings.selectedLocation,
+                isHindi = isHindi(),
+                ownerOverridePriceInr = priceInr,
+                ownerOverrideUnit = billingUnit,
+                ownerOverrideName = cleanName,
+                ownerRateNote = rateNote,
+                rateNegotiable = rateNegotiable,
+                minChargeInr = minChargeInr,
+                isClaimedByOwner = true
+            )
+            val savedListing = uiState.value.allListings.firstOrNull { it.id == id }
+                ?: osmPlace.toListingEntity(
+                    anchorLocation = uiState.value.settings.selectedLocation,
+                    isHindi = isHindi(),
+                    ownerOverridePriceInr = priceInr,
+                    ownerOverrideUnit = billingUnit,
+                    ownerOverrideName = cleanName,
+                    ownerRateNote = rateNote,
+                    isClaimedByOwner = true
+                ).copy(id = id)
+            firestoreSync?.publishListingToCloud(savedListing)
+            showMessage(
+                if (isHindi()) "${osmPlace.displayName(true)} का मालिक रेट ₹${priceInr.toInt()} लाइव मैप पर सेट हो गया!"
+                else "Owner rate ₹${priceInr.toInt()} published on Live Map for ${osmPlace.displayName(false)}!"
+            )
+            onListingReady(id)
+        }
+    }
+
+    fun publishOwnerMapPinListing(
+        module: MarketplaceModule,
+        subcategory: String,
+        title: String,
+        description: String,
+        ownerName: String,
+        mobileDigitsOnly: String,
+        priceInr: Double,
+        billingUnit: String,
+        rateNegotiable: Boolean,
+        minChargeInr: Double,
+        rateNote: String,
+        latitude: Double,
+        longitude: Double,
+        codEligible: Boolean,
+        notifyContext: Context? = null,
+        onSuccess: (Long) -> Unit = {}
+    ) {
+        val loc = uiState.value.settings.selectedLocation
+        val cleanOwner = ownerName.trim().ifBlank { uiState.value.userProfile.displayName }
+        val listing = ListingEntity(
+            moduleId = module.id,
+            subcategory = subcategory,
+            title = title.trim(),
+            description = description.trim().ifBlank {
+                if (isHindi()) "$title — सीधे लाइव मैप से बुक करें।" else "$title — book directly on BharatGo Live Map."
+            },
+            ownerName = cleanOwner,
+            ownerRole = if (module == MarketplaceModule.PROPERTY) {
+                UserRole.PROPERTY_OWNER.display(isHindi())
+            } else if (module == MarketplaceModule.RESTAURANTS) {
+                UserRole.BUSINESS_OWNER.display(isHindi())
+            } else {
+                UserRole.SERVICE_PROVIDER.display(isHindi())
+            },
+            priceInr = priceInr.coerceAtLeast(1.0),
+            billingUnit = billingUnit.ifBlank { if (isHindi()) "प्रति सेवा" else "per service" },
+            conditionLabel = "OWNER_PRICED_MAP",
+            stockQty = 5,
+            stateOrUt = loc.stateOrUt,
+            district = loc.district,
+            tehsil = loc.tehsil,
+            cityOrVillage = loc.cityOrVillage,
+            pinCode = loc.pinCode,
+            latitude = latitude,
+            longitude = longitude,
+            codEligible = codEligible,
+            bookingMode = module.bookingModeDefault,
+            verificationStatus = "OWNER_VERIFIED",
+            isActive = true,
+            isFeatured = true,
+            isDevSample = false,
+            rateNegotiable = rateNegotiable,
+            minChargeInr = minChargeInr.coerceIn(0.0, priceInr.coerceAtLeast(1.0)),
+            customRateNote = rateNote.trim()
+        )
+        val role = when (module) {
+            MarketplaceModule.PROPERTY -> UserRole.PROPERTY_OWNER
+            MarketplaceModule.VEHICLES -> UserRole.VEHICLE_OWNER
+            MarketplaceModule.MACHINERY, MarketplaceModule.AGRICULTURE -> UserRole.EQUIPMENT_OWNER
+            MarketplaceModule.RESTAURANTS -> UserRole.BUSINESS_OWNER
+            else -> UserRole.SERVICE_PROVIDER
+        }
+        registerServiceProvider(
+            listing = listing,
+            providerName = cleanOwner,
+            mobileDigitsOnly = mobileDigitsOnly,
+            primaryRole = role,
+            notifyContext = notifyContext,
+            onSuccess = onSuccess
+        )
+    }
+
     fun clearBanner() {
         bannerMessageFlow.value = null
     }
@@ -436,6 +569,7 @@ class MarketplaceViewModel(
     fun selectLocation(node: IndiaLocationNode) {
         viewModelScope.launch {
             prefsStore.setLocation(node)
+            loadNearbyOsmPlaces(node.latitude, node.longitude, forceRefresh = false)
             showMessage(if (isHindi()) "स्थान सेट किया गया: ${node.shortLabel()} (${node.pinCode})" else "Location set to ${node.shortLabel()} (${node.pinCode})")
         }
     }
@@ -469,6 +603,7 @@ class MarketplaceViewModel(
             isDetectingGpsFlow.value = false
             result.onSuccess { gps ->
                 prefsStore.setLocation(gps.matchedNode)
+                loadNearbyOsmPlaces(gps.latitude, gps.longitude, forceRefresh = true)
                 val info = gps.resolvedLocality ?: gps.matchedNode.cityOrVillage
                 showMessage(if (isHindi()) "GPS स्थान मिला: $info (${gps.matchedNode.pinCode})" else "GPS matched $info (${gps.matchedNode.pinCode})")
             }.onFailure { err ->
@@ -660,6 +795,42 @@ class MarketplaceViewModel(
         }
     }
 
+    fun updateOwnerListingRateAndLocation(
+        listing: ListingEntity,
+        newPrice: Double,
+        billingUnit: String,
+        rateNegotiable: Boolean,
+        minChargeInr: Double,
+        customRateNote: String,
+        latitude: Double = listing.latitude,
+        longitude: Double = listing.longitude
+    ) {
+        viewModelScope.launch {
+            repository.updateListingOwnerRate(
+                listing = listing,
+                newPrice = newPrice,
+                billingUnit = billingUnit,
+                rateNegotiable = rateNegotiable,
+                minChargeInr = minChargeInr,
+                customRateNote = customRateNote,
+                latitude = latitude,
+                longitude = longitude
+            )
+            firestoreSync?.updateCloudListing(
+                listing.copy(
+                    priceInr = newPrice.coerceAtLeast(1.0),
+                    billingUnit = billingUnit.ifBlank { listing.billingUnit },
+                    latitude = latitude,
+                    longitude = longitude
+                )
+            )
+            showMessage(
+                if (isHindi()) "${listing.title} की मालिक दर ₹${newPrice.toInt()} व मैप पिन अपडेट हो गया!"
+                else "Updated owner rate ₹${newPrice.toInt()} & map pin for ${listing.title}"
+            )
+        }
+    }
+
     fun deleteListing(listingId: Long) {
         viewModelScope.launch {
             val target = uiState.value.allListings.firstOrNull { it.id == listingId }
@@ -671,8 +842,12 @@ class MarketplaceViewModel(
         }
     }
 
-    suspend fun calculatePricing(listing: ListingEntity, units: Int, coupon: String) =
-        repository.calculatePricing(listing, units, coupon)
+    suspend fun calculatePricing(
+        listing: ListingEntity,
+        units: Int,
+        coupon: String,
+        customUnitRateInr: Double? = null
+    ) = repository.calculatePricing(listing, units, coupon, customUnitRateInr)
 
     fun placeBookingOrOrder(
         listing: ListingEntity,
@@ -690,6 +865,7 @@ class MarketplaceViewModel(
         weightKg: Double,
         notes: String,
         couponCode: String,
+        proposedRateInr: Double = 0.0,
         notifyContext: Context? = null,
         onComplete: (BookingOrderEntity) -> Unit
     ) {
@@ -724,7 +900,8 @@ class MarketplaceViewModel(
                 dropAddress = dropAddress,
                 packageWeightKg = weightKg,
                 deliveryNotes = safeNotes,
-                couponCode = couponCode
+                couponCode = couponCode,
+                proposedRateInr = proposedRateInr
             ).onSuccess { booking ->
                 firestoreSync?.createCloudBooking(booking, listing)
                     ?.onSuccess { cloudId ->
@@ -744,13 +921,28 @@ class MarketplaceViewModel(
                     )
                 }
                 showMessage(
-                    if (isHindi()) "बुकिंग #${booking.id} पक्की हुई! हैंडओवर OTP: ${booking.deliveryOtp}"
-                    else "Confirmed #${booking.id}! Delivery/Service OTP: ${booking.deliveryOtp}"
+                    if (booking.proposedRateInr > 0.0) {
+                        if (isHindi()) "₹${booking.proposedRateInr.toInt()} का प्रस्ताव #${booking.id} भेजा गया! मालिक स्वीकृति प्रतीक्षित।"
+                        else "Rate offer ₹${booking.proposedRateInr.toInt()} sent on #${booking.id}! Waiting for owner confirmation."
+                    } else {
+                        if (isHindi()) "बुकिंग #${booking.id} पक्की हुई! हैंडओवर OTP: ${booking.deliveryOtp}"
+                        else "Confirmed #${booking.id}! Delivery/Service OTP: ${booking.deliveryOtp}"
+                    }
                 )
                 onComplete(booking)
             }.onFailure { err ->
                 showMessage(err.message ?: if (isHindi()) "बुकिंग विफल रही।" else "Booking failed.")
             }
+        }
+    }
+
+    fun sendBookingCounterOffer(booking: BookingOrderEntity, counterRateInr: Double) {
+        viewModelScope.launch {
+            val updated = repository.sendBookingCounterOffer(booking, counterRateInr)
+            showMessage(
+                if (isHindi()) "बुकिंग #${booking.id} के लिए नया मालिक रेट ₹${updated.ownerCounterRateInr.toInt()} भेजा गया।"
+                else "Sent owner counter-rate ₹${updated.ownerCounterRateInr.toInt()} on #${booking.id}."
+            )
         }
     }
 
@@ -909,20 +1101,6 @@ class MarketplaceViewModel(
         viewModelScope.launch {
             prefsStore.saveLegalNote(note)
             showMessage(if (isHindi()) "कानूनी नीति नोट सहेजा गया।" else "Legal policy note saved.")
-        }
-    }
-
-    fun loadDevSamplePack() {
-        viewModelScope.launch {
-            repository.seedDevelopmentSampleData()
-            showMessage(if (isHindi()) "डेमो प्रीव्यू (DEV_SAMPLE) लिस्टिंग जोड़ी गईं।" else "Loaded labeled DEV_SAMPLE listings for testing.")
-        }
-    }
-
-    fun clearDevSamplePack() {
-        viewModelScope.launch {
-            repository.clearDevelopmentSampleData()
-            showMessage(if (isHindi()) "सभी डेमो प्रीव्यू डेटा हटाया गया—अब केवल असली डेटा दिखेगा।" else "Cleared all DEV_SAMPLE test data—Real-Only mode active.")
         }
     }
 

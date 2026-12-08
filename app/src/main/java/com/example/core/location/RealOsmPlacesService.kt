@@ -23,6 +23,8 @@ enum class OsmPlaceKind(
     RESTAURANT("restaurant", "असली रेस्टोरेंट / कैफ़े", "Real Restaurant / Cafe"),
     HOTEL("hotel", "असली होटल / स्टे", "Real Hotel / Stay"),
     HEALTHCARE("healthcare", "अस्पताल / क्लिनिक", "Clinic / Pharmacy"),
+    AUTO_EV("auto_ev", "गैराज / EV / पेट्रोल", "Auto Care / EV / Fuel"),
+    SALON_FITNESS("salon_fitness", "सैलून / जिम / योग", "Salon / Gym / Wellness"),
     SHOP("shop", "दुकान / बाज़ार", "Local Shop / Store")
 }
 
@@ -45,28 +47,45 @@ data class OsmLivePlace(
 ) {
     fun displayName(isHindi: Boolean): String = if (isHindi && nameHi.isNotBlank()) nameHi else name
 
-    fun toListingEntity(anchorLocation: IndiaLocationNode, isHindi: Boolean): ListingEntity {
+    fun toListingEntity(
+        anchorLocation: IndiaLocationNode,
+        isHindi: Boolean,
+        ownerOverridePriceInr: Double? = null,
+        ownerOverrideUnit: String? = null,
+        ownerOverrideName: String? = null,
+        ownerRateNote: String = "",
+        isClaimedByOwner: Boolean = false
+    ): ListingEntity {
         val cleanName = displayName(isHindi)
         val desc = buildString {
-            append(if (isHindi) "OpenStreetMap लाइव मैप पर सत्यापित असली स्थान" else "Verified real place on OpenStreetMap Live Map")
+            append(
+                if (isClaimedByOwner) {
+                    if (isHindi) "मालिक द्वारा सत्यापित व रेट निर्धारित लाइव मैप स्थान"
+                    else "Owner-verified & priced live map business"
+                } else {
+                    if (isHindi) "OpenStreetMap लाइव मैप पर पंजीकृत वास्तविक स्थान"
+                    else "Real mapped place on OpenStreetMap"
+                }
+            )
             if (cuisineOrCategory.isNotBlank()) append(" • $cuisineOrCategory")
             if (addressLine.isNotBlank()) append(" • $addressLine")
-            append(". ${if (isHindi) "टेबल / कमरा / विज़िट सीधे BharatGo से बुक करें।" else "Book table, stay or visit directly via BharatGo."}")
+            if (ownerRateNote.isNotBlank()) append(" • $ownerRateNote")
+            append(". ${if (isHindi) "टेबल, कमरा या सेवा सीधे BharatGo मैप से बुक करें।" else "Book directly on BharatGo Live Map."}")
         }
         return ListingEntity(
             cloudId = "osm_$osmId",
-            ownerUid = "osm_public_$osmId",
+            ownerUid = if (isClaimedByOwner) "owner_claimed_$osmId" else "osm_public_$osmId",
             moduleId = moduleId,
             subcategory = subcategory,
             title = cleanName,
             description = desc,
-            ownerName = "$cleanName Desk",
+            ownerName = ownerOverrideName?.takeIf { it.isNotBlank() } ?: "$cleanName Desk",
             ownerRole = if (isHindi) kind.labelHi else kind.labelEn,
-            priceInr = suggestedPriceInr,
-            billingUnit = if (isHindi) billingUnitHi else billingUnitEn,
+            priceInr = ownerOverridePriceInr?.takeIf { it > 0 } ?: suggestedPriceInr,
+            billingUnit = ownerOverrideUnit?.takeIf { it.isNotBlank() } ?: if (isHindi) billingUnitHi else billingUnitEn,
             depositInr = 0.0,
             transportFeeInr = 0.0,
-            conditionLabel = "LIVE_OSM_MAP",
+            conditionLabel = if (isClaimedByOwner) "OWNER_PRICED_MAP" else "LIVE_OSM_MAP",
             stockQty = 15,
             stateOrUt = anchorLocation.stateOrUt,
             district = anchorLocation.district,
@@ -76,20 +95,22 @@ data class OsmLivePlace(
             latitude = latitude,
             longitude = longitude,
             codEligible = true,
-            bookingMode = "REQUEST_TO_BOOK",
+            bookingMode = if (isClaimedByOwner) "INSTANT" else "REQUEST_TO_BOOK",
             workingHours = openingHours.ifBlank { "08:00 AM - 10:30 PM" },
             amenitiesCsv = cuisineOrCategory.ifBlank { "Live Map Spot, Direct Booking, Pay at Venue / UPI" },
-            verificationStatus = "OSM_LIVE_PLACE",
+            verificationStatus = if (isClaimedByOwner) "OWNER_VERIFIED" else "OSM_LIVE_PLACE",
             isActive = true,
-            isFeatured = false,
-            isDevSample = false
+            isFeatured = isClaimedByOwner,
+            isDevSample = false,
+            rateNegotiable = true,
+            customRateNote = ownerRateNote
         )
     }
 }
 
 /**
- * Fetches real OpenStreetMap businesses (Restaurants, Cafes, Dhabas, Hotels, Hostels, Clinics, Shops)
- * around any GPS or city coordinate via the public Overpass API (no API key required).
+ * Fetches real OpenStreetMap businesses (Restaurants, Cafes, Dhabas, Hotels, Hostels, Clinics,
+ * Mechanics, EV/Fuel Stations, Salons, Gyms, Shops) around any GPS or city coordinate via Overpass API.
  */
 object RealOsmPlacesService {
 
@@ -116,14 +137,15 @@ object RealOsmPlacesService {
         val query = """
             [out:json][timeout:14];
             (
-              node["amenity"~"^(restaurant|cafe|fast_food|food_court)$"]["name"](around:$radiusMeters,$latitude,$longitude);
-              way["amenity"~"^(restaurant|cafe|fast_food|food_court)$"]["name"](around:$radiusMeters,$latitude,$longitude);
+              node["amenity"~"^(restaurant|cafe|fast_food|food_court|events_venue)$"]["name"](around:$radiusMeters,$latitude,$longitude);
+              way["amenity"~"^(restaurant|cafe|fast_food|food_court|events_venue)$"]["name"](around:$radiusMeters,$latitude,$longitude);
               node["tourism"~"^(hotel|guest_house|hostel|motel|resort)$"]["name"](around:$radiusMeters,$latitude,$longitude);
               way["tourism"~"^(hotel|guest_house|hostel|motel|resort)$"]["name"](around:$radiusMeters,$latitude,$longitude);
-              node["amenity"~"^(hospital|clinic|pharmacy)$"]["name"](around:$radiusMeters,$latitude,$longitude);
-              node["shop"~"^(supermarket|convenience|bakery|electronics|hardware)$"]["name"](around:$radiusMeters,$latitude,$longitude);
+              node["amenity"~"^(hospital|clinic|pharmacy|dentist|veterinary|charging_station|fuel|car_wash)$"]["name"](around:$radiusMeters,$latitude,$longitude);
+              node["shop"~"^(supermarket|convenience|bakery|electronics|hardware|car_repair|motorcycle_repair|beauty|hairdresser|books)$"]["name"](around:$radiusMeters,$latitude,$longitude);
+              node["leisure"~"^(fitness_centre|yoga)$"]["name"](around:$radiusMeters,$latitude,$longitude);
             );
-            out center 60;
+            out center 85;
         """.trimIndent()
 
         var lastError: Exception? = null
@@ -193,6 +215,7 @@ object RealOsmPlacesService {
             val amenity = tags.optString("amenity").lowercase()
             val tourism = tags.optString("tourism").lowercase()
             val shop = tags.optString("shop").lowercase()
+            val leisure = tags.optString("leisure").lowercase()
 
             val kind: OsmPlaceKind
             val moduleId: String
@@ -205,7 +228,11 @@ object RealOsmPlacesService {
                 tourism in listOf("hotel", "guest_house", "hostel", "motel", "resort") -> {
                     kind = OsmPlaceKind.HOTEL
                     moduleId = MarketplaceModule.RESTAURANTS.id
-                    subcategory = if (tourism == "guest_house" || tourism == "hostel") "Guest Houses" else "Hotels & Rooms"
+                    subcategory = when (tourism) {
+                        "guest_house", "hostel" -> "Lodges & Dharmashalas"
+                        "resort" -> "Resorts & Villas"
+                        else -> "Hotels & Rooms"
+                    }
                     defaultPrice = if (tourism == "hostel") 650.0 else if (tourism == "guest_house") 950.0 else 1450.0
                     unitEn = "per night"
                     unitHi = "प्रति रात"
@@ -222,13 +249,49 @@ object RealOsmPlacesService {
                     unitEn = "table / meal"
                     unitHi = "टेबल / भोजन"
                 }
-                amenity in listOf("hospital", "clinic", "pharmacy") -> {
+                amenity == "events_venue" -> {
+                    kind = OsmPlaceKind.HOTEL
+                    moduleId = MarketplaceModule.EVENTS.id
+                    subcategory = "Event Venues"
+                    defaultPrice = 5000.0
+                    unitEn = "per event"
+                    unitHi = "प्रति इवेंट"
+                }
+                amenity in listOf("hospital", "clinic", "pharmacy", "dentist", "veterinary") -> {
                     kind = OsmPlaceKind.HEALTHCARE
                     moduleId = MarketplaceModule.HEALTHCARE.id
                     subcategory = "Appointment Booking"
                     defaultPrice = 400.0
                     unitEn = "per visit"
                     unitHi = "प्रति विज़िट"
+                }
+                amenity in listOf("charging_station", "fuel", "car_wash") ||
+                    shop in listOf("car_repair", "motorcycle_repair") -> {
+                    kind = OsmPlaceKind.AUTO_EV
+                    moduleId = MarketplaceModule.AUTO_CARE_ROADSIDE.id
+                    subcategory = when {
+                        amenity == "charging_station" -> "EV Charging Station"
+                        amenity == "car_wash" -> "Doorstep Car & Bike Wash"
+                        shop == "motorcycle_repair" -> "Bike & Scooter Mechanics"
+                        shop == "car_repair" -> "Car Mechanics"
+                        else -> "Fuel Emergency Delivery"
+                    }
+                    defaultPrice = if (amenity == "charging_station") 120.0 else 300.0
+                    unitEn = "per visit"
+                    unitHi = "प्रति सेवा"
+                }
+                shop in listOf("beauty", "hairdresser") || leisure in listOf("fitness_centre", "yoga") -> {
+                    kind = OsmPlaceKind.SALON_FITNESS
+                    moduleId = MarketplaceModule.BEAUTY_WELLNESS.id
+                    subcategory = when {
+                        shop == "hairdresser" -> "Men's Barber & Grooming"
+                        shop == "beauty" -> "Women's Beauty Parlour"
+                        leisure == "yoga" -> "Yoga & Meditation Trainers"
+                        else -> "Gym & Personal Trainers"
+                    }
+                    defaultPrice = 350.0
+                    unitEn = "per session"
+                    unitHi = "प्रति सेशन"
                 }
                 else -> {
                     kind = OsmPlaceKind.SHOP
@@ -249,6 +312,7 @@ object RealOsmPlacesService {
             val categoryLabel = when {
                 cuisineRaw.isNotBlank() -> cuisineRaw
                 tourism.isNotBlank() -> tourism.replace("_", " ").replaceFirstChar { it.uppercase() }
+                leisure.isNotBlank() -> leisure.replace("_", " ").replaceFirstChar { it.uppercase() }
                 amenity.isNotBlank() -> amenity.replace("_", " ").replaceFirstChar { it.uppercase() }
                 shop.isNotBlank() -> shop.replace("_", " ").replaceFirstChar { it.uppercase() }
                 else -> ""

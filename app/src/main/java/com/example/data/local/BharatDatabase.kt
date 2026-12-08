@@ -4,9 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import com.example.BuildConfig
 import com.example.core.catalog.MarketplaceModule
-import com.example.data.repository.MarketplaceRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -24,7 +22,7 @@ import kotlinx.coroutines.launch
         DisputeTicketEntity::class,
         AdminAuditLogEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class BharatDatabase : RoomDatabase() {
@@ -66,11 +64,6 @@ abstract class BharatDatabase : RoomDatabase() {
                             )
                         )
                     }
-                }
-                // In Debug/Development preview builds only, populate clearly labeled DEV_SAMPLE listings
-                // so the user can test browsing, scroll animations, and booking flows immediately.
-                if (BuildConfig.DEBUG && dao.countAllListings() == 0) {
-                    MarketplaceRepository(dao).seedDevelopmentSampleData()
                 }
             }
         }

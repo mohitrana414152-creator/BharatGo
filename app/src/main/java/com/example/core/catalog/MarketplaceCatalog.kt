@@ -221,10 +221,60 @@ enum class MarketplaceModule(
         defaultCommissionPct = 8.0,
         subcategories = listOf(
             "Restaurants & Family Dining", "Table Booking", "Thali & Tiffin",
-            "Cafes & Bakeries", "Hotels & Rooms", "Dhaba & Highway Food", "Cloud Kitchens"
+            "Cafes & Bakeries", "Hotels & Rooms", "Resorts & Villas",
+            "Lodges & Dharmashalas", "Dhaba & Highway Food", "Banquet & Party Halls",
+            "Cloud Kitchens", "Sweet Shops & Dairy"
         ),
         supportedDurations = listOf("Per Meal", "Table Slot (2 Hrs)", "Per Night", "Weekly Tiffin", "Monthly Tiffin"),
         complianceNote = "Food businesses must maintain valid FSSAI registration; hotels require guest ID check-in per local rules."
+    ),
+    BEAUTY_WELLNESS(
+        id = "beauty_wellness",
+        titleEn = "Salon, Beauty & Fitness",
+        titleHi = "सैलून, ब्यूटी व फिटनेस",
+        shortDescEn = "Salons, Barbers, Bridal Makeup, Mehndi, Spa, Yoga & Gym",
+        bookingModeDefault = "REQUEST_TO_BOOK",
+        codAllowedByDefault = true,
+        defaultCommissionPct = 10.0,
+        subcategories = listOf(
+            "Men's Barber & Grooming", "Women's Beauty Parlour", "Bridal Makeup at Home",
+            "Mehndi Artists", "Spa & Massage Therapy", "Yoga & Meditation Trainers",
+            "Gym & Personal Trainers", "Skin & Hair Specialists"
+        ),
+        supportedDurations = listOf("Per Session", "Per Visit", "Package", "Monthly"),
+        complianceNote = "Maintain hygiene, sealed kits, and qualified beautician/trainer credentials."
+    ),
+    AUTO_CARE_ROADSIDE(
+        id = "auto_care",
+        titleEn = "Auto Repair, EV & Roadside",
+        titleHi = "वाहन रिपेयर, EV व रोडसाइड",
+        shortDescEn = "Car/Bike Mechanics, Puncture, Towing, Car Wash & EV Charging",
+        bookingModeDefault = "INSTANT",
+        codAllowedByDefault = true,
+        defaultCommissionPct = 9.0,
+        subcategories = listOf(
+            "24x7 Breakdown Towing", "Car Mechanics", "Bike & Scooter Mechanics",
+            "Tyre Puncture & Replacement", "EV Charging Station", "Battery Jumpstart",
+            "Doorstep Car & Bike Wash", "AC Gas Refill & Denting", "Fuel Emergency Delivery"
+        ),
+        supportedDurations = listOf("Per Job", "Per Visit", "Per kWh / Unit", "Per Km"),
+        complianceNote = "Verify upfront inspection charges and towing per-km tariff before dispatch."
+    ),
+    SOLAR_TECH_SMART(
+        id = "solar_tech",
+        titleEn = "Solar, CCTV, Wi-Fi & Tech",
+        titleHi = "सोलर, CCTV, Wi-Fi व टेक",
+        shortDescEn = "Solar Rooftop, CCTV, Inverter, BroadBand, Smart Home & Motors",
+        bookingModeDefault = "REQUEST_TO_BOOK",
+        codAllowedByDefault = true,
+        defaultCommissionPct = 8.0,
+        subcategories = listOf(
+            "Rooftop Solar Installation", "CCTV Camera Setup", "Inverter & Battery Service",
+            "Wi-Fi & Broadband Setup", "Submersible & Borewell Motor", "RO Water Purifier Service",
+            "AC & Fridge Repair", "Smart Lock & Home Automation"
+        ),
+        supportedDurations = listOf("Per Visit", "Per Installation", "Annual AMC"),
+        complianceNote = "Provide warranty card and electrical safety test certificate on handover."
     );
 
     fun displayTitle(isHindi: Boolean): String = if (isHindi) titleHi else titleEn

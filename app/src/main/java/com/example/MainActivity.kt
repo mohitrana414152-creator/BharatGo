@@ -16,6 +16,8 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -227,7 +229,7 @@ fun LokvyomApp(
         TopTabItem(AppRoutes.HOME, strings.navHome, Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
         TopTabItem(AppRoutes.MAP, strings.navMap, Icons.Filled.Map, Icons.Outlined.Map, "nav_map"),
         TopTabItem(AppRoutes.EXPLORE, strings.navExplore, Icons.Filled.Explore, Icons.Outlined.Explore, "nav_explore"),
-        TopTabItem(AppRoutes.ORDERS, strings.navOrders, Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_orders"),
+        TopTabItem(AppRoutes.ORDERS, strings.navOrders, Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong, "nav_orders"),
         TopTabItem(AppRoutes.HUB, strings.navHub, Icons.Filled.Dashboard, Icons.Outlined.Dashboard, "nav_hub")
     )
 
@@ -353,12 +355,16 @@ fun LokvyomApp(
                                 onQuickBookOrCart = { id, isProduct ->
                                     if (isProduct) viewModel.addToCart(id) else navController.navigate(AppRoutes.detail(id, autoBook = true))
                                 },
+                                onOpenOrBookOsmPlace = { osmPlace, autoBook ->
+                                    viewModel.openOrBookOsmPlace(osmPlace) { listingId ->
+                                        navController.navigate(AppRoutes.detail(listingId, autoBook = autoBook))
+                                    }
+                                },
                                 onOpenChat = { id, key -> navController.navigate(AppRoutes.chat(id, key)) },
                                 onToggleWishlist = viewModel::toggleWishlist,
                                 onOpenCreateListing = { navController.navigate(AppRoutes.createListing("default")) },
                                 onOpenDriverSignup = { navController.navigate(AppRoutes.createListing("provider")) },
                                 onToggleNotifications = { enabled -> viewModel.setNotificationsEnabled(enabled, context) },
-                                onClearDevSamples = viewModel::clearDevSamplePack,
                                 onOpenCart = {
                                     initialOrdersTab = 1
                                     navigateTopTab(AppRoutes.ORDERS)
@@ -391,6 +397,37 @@ fun LokvyomApp(
                                             navController.navigate(AppRoutes.detail(listingId, autoBook = autoBook))
                                         }
                                     }
+                                },
+                                onClaimOsmPlaceWithOwnerRate = { osm, owner, mob, price, unit, neg, minC, note ->
+                                    viewModel.claimOsmPlaceWithOwnerRate(
+                                        osmPlace = osm,
+                                        ownerName = owner,
+                                        mobileDigitsOnly = mob,
+                                        priceInr = price,
+                                        billingUnit = unit,
+                                        rateNegotiable = neg,
+                                        minChargeInr = minC,
+                                        rateNote = note
+                                    )
+                                },
+                                onPublishOwnerMapPin = { mod, sub, title, desc, owner, mob, price, unit, neg, minC, note, lat, lng, cod ->
+                                    viewModel.publishOwnerMapPinListing(
+                                        module = mod,
+                                        subcategory = sub,
+                                        title = title,
+                                        description = desc,
+                                        ownerName = owner,
+                                        mobileDigitsOnly = mob,
+                                        priceInr = price,
+                                        billingUnit = unit,
+                                        rateNegotiable = neg,
+                                        minChargeInr = minC,
+                                        rateNote = note,
+                                        latitude = lat,
+                                        longitude = lng,
+                                        codEligible = cod,
+                                        notifyContext = context
+                                    )
                                 }
                             )
                         }
@@ -523,8 +560,10 @@ fun LokvyomApp(
                                 onOpenCreateListing = { navController.navigate(AppRoutes.createListing("provider")) },
                                 onToggleActive = viewModel::toggleListingActive,
                                 onUpdatePriceStock = viewModel::updateListingPriceStock,
+                                onUpdateOwnerListingFull = viewModel::updateOwnerListingRateAndLocation,
                                 onDeleteListing = viewModel::deleteListing,
                                 onUpdateBookingStatus = viewModel::updateBookingStatus,
+                                onSendCounterOffer = viewModel::sendBookingCounterOffer,
                                 onVerifyOtpComplete = viewModel::verifyOtpAndComplete
                             )
                         }
@@ -550,9 +589,7 @@ fun LokvyomApp(
                         composable(AppRoutes.INTEGRATIONS) {
                             IntegrationStatusScreen(
                                 state = state,
-                                onBack = { navController.popBackStack() },
-                                onLoadDevSamples = viewModel::loadDevSamplePack,
-                                onClearDevSamples = viewModel::clearDevSamplePack
+                                onBack = { navController.popBackStack() }
                             )
                         }
 
@@ -585,7 +622,7 @@ fun LokvyomApp(
                                 calculatePricing = viewModel::calculatePricing,
                                 onBack = { navController.popBackStack() },
                                 onAddToCart = viewModel::addToCart,
-                                onPlaceBooking = { l, cust, mobileDigits, sDay, eDay, sHr, durHrs, durLabel, qty, pay, pick, drop, wt, notes, coupon, onDone ->
+                                onPlaceBooking = { l, cust, mobileDigits, sDay, eDay, sHr, durHrs, durLabel, qty, pay, pick, drop, wt, notes, coupon, proposedRate, onDone ->
                                     viewModel.placeBookingOrOrder(
                                         listing = l,
                                         customerName = cust,
@@ -602,6 +639,7 @@ fun LokvyomApp(
                                         weightKg = wt,
                                         notes = notes,
                                         couponCode = coupon,
+                                        proposedRateInr = proposedRate,
                                         notifyContext = context
                                     ) { booking ->
                                         onDone(booking)

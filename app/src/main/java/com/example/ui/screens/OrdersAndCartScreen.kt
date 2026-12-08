@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -118,7 +119,7 @@ fun OrdersAndCartScreen(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
                                     Text(if (isHindi) "अभी कोई बुकिंग या ऑर्डर नहीं है" else "No bookings or orders yet", style = MaterialTheme.typography.titleMedium)
                                     Text(
                                         if (isHindi) "आपकी सभी सेवा बुकिंग, किराया, COD ऑर्डर और हैंडओवर OTP यहां दिखाई देंगे।"
@@ -135,6 +136,7 @@ fun OrdersAndCartScreen(
                                 booking = booking,
                                 isHindi = isHindi,
                                 onOpenChat = { onOpenChat(booking.listingId, "booking_${booking.id}") },
+                                onAcceptCounterRate = { onUpdateBookingStatus(booking, "ACCEPTED") },
                                 onCancel = { onUpdateBookingStatus(booking, "CANCELLED") },
                                 onDispute = { disputeBooking = booking },
                                 onReview = { reviewBooking = booking },
@@ -403,6 +405,7 @@ private fun BookingOrderCard(
     booking: BookingOrderEntity,
     isHindi: Boolean,
     onOpenChat: () -> Unit,
+    onAcceptCounterRate: () -> Unit,
     onCancel: () -> Unit,
     onDispute: () -> Unit,
     onReview: () -> Unit,
@@ -501,6 +504,52 @@ private fun BookingOrderCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            if (booking.proposedRateInr > 0.0 || booking.ownerCounterRateInr > 0.0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (booking.proposedRateInr > 0.0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (isHindi) "प्रस्तावित रेट: ₹${booking.proposedRateInr.roundToInt()}" else "Offered: ₹${booking.proposedRateInr.roundToInt()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (booking.ownerCounterRateInr > 0.0) {
+                        Surface(
+                            color = EmeraldSuccessContainer,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (isHindi) "मालिक का नया रेट: ₹${booking.ownerCounterRateInr.roundToInt()}" else "Owner Counter: ₹${booking.ownerCounterRateInr.roundToInt()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = EmeraldSuccess,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                if (booking.ownerCounterRateInr > 0.0 && booking.bookingStatus == "REQUESTED") {
+                    Button(
+                        onClick = onAcceptCounterRate,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldSuccess),
+                        modifier = Modifier.fillMaxWidth().testTag("accept_counter_rate_${booking.id}")
+                    ) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (isHindi) "मालिक रेट स्वीकार करें (Accept ₹${booking.ownerCounterRateInr.roundToInt()})"
+                            else "Accept Owner Rate (₹${booking.ownerCounterRateInr.roundToInt()})"
                         )
                     }
                 }
